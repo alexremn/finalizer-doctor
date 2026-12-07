@@ -1,6 +1,6 @@
 # finalizer-doctor
 
-[![release](https://img.shields.io/github/v/release/alexremn/finalizer-doctor?sort=semver)](https://github.com/alexremn/finalizer-doctor/releases)
+[![release](https://img.shields.io/github/v/release/alexremn/finalizer-doctor?sort=semver&color=blue)](https://github.com/alexremn/finalizer-doctor/releases)
 [![CI](https://github.com/alexremn/finalizer-doctor/actions/workflows/ci.yml/badge.svg)](https://github.com/alexremn/finalizer-doctor/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/alexremn/finalizer-doctor.svg)](https://pkg.go.dev/github.com/alexremn/finalizer-doctor)
 [![License](https://img.shields.io/github/license/alexremn/finalizer-doctor)](LICENSE)
