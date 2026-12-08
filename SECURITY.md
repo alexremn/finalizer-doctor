@@ -3,7 +3,8 @@
 ## Reporting a vulnerability
 
 Please report security vulnerabilities **privately** via GitHub Security
-Advisories: <https://github.com/alexremn/finalizer-doctor/security/advisories/new>.
+Advisories: <https://github.com/alexremn/finalizer-doctor/security/advisories/new>,
+or by email to **security@doneright.dev**.
 
 Do **not** open a public issue for a suspected vulnerability.
 

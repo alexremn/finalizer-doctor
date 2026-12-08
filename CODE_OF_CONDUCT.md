@@ -24,7 +24,7 @@ information without permission.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the project maintainers via GitHub. All complaints will be reviewed and
+reported to the project maintainers via GitHub or by email to **security@doneright.dev**. All complaints will be reviewed and
 investigated promptly and fairly.
 
 The full text of the Contributor Covenant v2.1 is available at
