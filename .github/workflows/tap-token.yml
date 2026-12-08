@@ -1,0 +1,37 @@
+name: tap-token
+# Checks that HOMEBREW_TAP_GITHUB_TOKEN can still push to the Homebrew tap,
+# without changing it, and warns before the token expires. The release's
+# Homebrew cask step (GoReleaser) needs it.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 1 * *" # monthly
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the tap token
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          TAP: alexremn/homebrew-tap
+        run: |
+          set -euo pipefail
+          [[ -n "$TAP_TOKEN" ]] || { echo "::error::HOMEBREW_TAP_GITHUB_TOKEN is empty or not set"; exit 1; }
+          # The receive-pack advertisement is what a push asks for first; it
+          # needs write access and changes nothing.
+          code=$(curl -s -o /dev/null -w '%{http_code}' -u "x-access-token:$TAP_TOKEN" \
+            "https://github.com/$TAP.git/info/refs?service=git-receive-pack")
+          [[ "$code" == 200 ]] || { echo "::error::the token cannot push to $TAP (HTTP $code)"; exit 1; }
+          echo "the token can push to $TAP"
+          expiry=$(curl -s -D - -o /dev/null -H "Authorization: Bearer $TAP_TOKEN" "https://api.github.com/repos/$TAP" \
+            | tr -d '\r' | awk -F': ' 'tolower($1) == "github-authentication-token-expiration" { print $2 }')
+          if [[ -z "$expiry" ]]; then echo "the token does not expire"; exit 0; fi
+          echo "the token expires $expiry"
+          days=$(( ( $(date -d "$expiry" +%s) - $(date +%s) ) / 86400 ))
+          if (( days < 30 )); then
+            echo "::warning::HOMEBREW_TAP_GITHUB_TOKEN expires in $days days ($expiry): make a new one and set it in every repository that releases to the tap"
+          fi
