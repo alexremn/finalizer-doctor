@@ -53,6 +53,12 @@ Download the archive for your platform from the
 both `kubectl-finalizer_doctor` and `kubectl-fid` on your `PATH`. `kubectl` will
 then expose them as `kubectl finalizer-doctor` and `kubectl fid`.
 
+Releases after v0.1.9 carry SLSA build provenance. Check an archive with:
+
+```bash
+gh attestation verify finalizer-doctor_<os>_<arch>.tar.gz --repo alexremn/finalizer-doctor
+```
+
 ### krew
 
 ```bash
