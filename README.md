@@ -11,6 +11,8 @@ resources first, and clears finalizers only as a gated last resort.
 
 `kubectl finalizer-doctor` (alias: `kubectl fid`).
 
+![finalizer-doctor diagnosing a namespace stuck on a dead APIService, then clearing it after the name is typed](docs/demo.gif)
+
 > ## ⚠️ This is a last resort — read this first
 >
 > Clearing a finalizer is **irreversible** and can orphan real infrastructure.
