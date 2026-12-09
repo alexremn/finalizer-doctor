@@ -2,6 +2,7 @@ version: 2
 updates:
   - package-ecosystem: gomod
     directory: "/"
+    assignees: [alexremn]
     schedule: { interval: weekly }
     groups:
       # k8s.io/* must move together: a lone k8s.io/api bump fails `go mod tidy`
@@ -11,7 +12,9 @@ updates:
   # CI tools (kind, govulncheck, setup-envtest), pinned in their own module.
   - package-ecosystem: gomod
     directory: "/tools"
+    assignees: [alexremn]
     schedule: { interval: weekly }
   - package-ecosystem: github-actions
     directory: "/"
+    assignees: [alexremn]
     schedule: { interval: weekly }
