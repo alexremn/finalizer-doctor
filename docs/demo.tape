@@ -16,8 +16,8 @@ Hide
 Type `export PS1='$ ' && cd /tmp` Enter
 Type `echo '{"apiVersion":"apiregistration.k8s.io/v1","kind":"APIService","metadata":{"name":"v1beta1.metrics.example.com"},"spec":{"group":"metrics.example.com","version":"v1beta1","groupPriorityMinimum":100,"versionPriority":100,"service":{"name":"nonexistent","namespace":"kube-system"},"insecureSkipTLSVerify":true}}' | kubectl apply -f - >/dev/null` Enter
 Type `kubectl wait --for=condition=Available=False apiservice/v1beta1.metrics.example.com --timeout=90s >/dev/null && kubectl create ns payments-preview >/dev/null && kubectl delete ns payments-preview --wait=false >/dev/null` Enter
-Type `kubectl wait --for=condition=NamespaceDeletionDiscoveryFailure ns/payments-preview --timeout=120s >/dev/null && sleep 2 && clear && echo SETUP-DONE` Enter
-Wait+Screen@180s /SETUP-DONE/
+Type `kubectl wait --for=condition=NamespaceDeletionDiscoveryFailure ns/payments-preview --timeout=120s >/dev/null && sleep 2 && clear && echo SETUP "DONE"` Enter
+Wait+Screen@180s /SETUP DONE/
 Type "clear" Enter
 Sleep 500ms
 Show
