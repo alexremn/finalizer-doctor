@@ -5,6 +5,10 @@ updates:
     assignees: [alexremn]
     schedule: { interval: weekly }
     groups:
+      security-minor-patch:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
       # k8s.io/* must move together: a lone k8s.io/api bump fails `go mod tidy`
       # because client-go pins the matching api/apimachinery minor.
       kubernetes:
@@ -15,6 +19,10 @@ updates:
   - package-ecosystem: gomod
     directory: "/tools"
     groups:
+      security-minor-patch:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
       minor-patch:
         update-types: [minor, patch]
     assignees: [alexremn]
@@ -22,6 +30,10 @@ updates:
   - package-ecosystem: github-actions
     directory: "/"
     groups:
+      security-minor-patch:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
       minor-patch:
         update-types: [minor, patch]
     assignees: [alexremn]
