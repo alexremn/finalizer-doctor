@@ -5,6 +5,10 @@ on:
   workflow_call: {} # reused by the release workflow as a gate
 permissions:
   contents: read
+# A new push to a pull request cancels the run it replaces; a release gate always finishes.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # setup-go check-latest: without it "1.27" resolves to the runner image's cached
 # patch release, which can lag stdlib security fixes (v0.1.6 shipped go1.26.9).
 # CLI tools (kind, govulncheck, setup-envtest) are pinned in tools/go.mod: own
