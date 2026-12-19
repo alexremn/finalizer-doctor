@@ -27,8 +27,9 @@ jobs:
             "https://github.com/$TAP.git/info/refs?service=git-receive-pack")
           [[ "$code" == 200 ]] || { echo "::error::the token cannot push to $TAP (HTTP $code)"; exit 1; }
           echo "the token can push to $TAP"
-          expiry=$(curl -s -D - -o /dev/null -H "Authorization: Bearer $TAP_TOKEN" "https://api.github.com/repos/$TAP" \
-            | tr -d '\r' | awk -F': ' 'tolower($1) == "github-authentication-token-expiration" { print $2 }')
+          headers=$(curl -fsS -D - -o /dev/null -H "Authorization: Bearer $TAP_TOKEN" "https://api.github.com/repos/$TAP") \
+            || { echo "::error::the API did not answer, so the expiry of the token is unknown"; exit 1; }
+          expiry=$(tr -d '\r' <<<"$headers" | awk -F': ' 'tolower($1) == "github-authentication-token-expiration" { print $2 }')
           if [[ -z "$expiry" ]]; then echo "the token does not expire"; exit 0; fi
           echo "the token expires $expiry"
           days=$(( ( $(date -d "$expiry" +%s) - $(date +%s) ) / 86400 ))
