@@ -25,7 +25,7 @@ fdgo sh -c 'KUBEBUILDER_ASSETS="$(hack/setup-envtest.sh)" go test -tags integrat
 fdgo env GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false -o bin/kubectl-fid ./cmd/finalizer-doctor
 
 # Lint, at the version CI pins (a newer one can report different findings)
-docker run --rm -v "$PWD":/src -v finalizer-doctor-gomod:/go/pkg/mod -w /src golangci/golangci-lint:v2.15.0 golangci-lint run
+docker run --rm -v "$PWD":/src -v finalizer-doctor-gomod:/go/pkg/mod -w /src golangci/golangci-lint:v2.16.0 golangci-lint run
 ```
 
 `integration` and `e2e` are build tags, so a plain `go test ./...` skips both. The e2e suite (`test/e2e`) builds the plugin and drives it with `kubectl`; it breaks discovery and clears finalizers on purpose, and refuses to run unless the current context starts with `kind-`.
