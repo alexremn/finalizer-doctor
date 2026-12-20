@@ -122,6 +122,7 @@ type Options struct {
 	Verdict   string    // only "strict"; the flag is deprecated
 	Output    string    // "human" | "json"
 	AuditFile string    // optional path to append audit records to
+	MinAge    time.Duration // --all skips objects deleted more recently than this
 	Warn      io.Writer // non-fatal notes (stderr); nil discards them
 	Now       time.Time
 
@@ -151,9 +152,12 @@ func Run(ctx context.Context, c cluster.Client, o Options) (string, int, error) 
 		now = time.Now()
 	}
 
-	refs, err := resolveTargets(ctx, c, o)
+	refs, unlisted, err := resolveTargets(ctx, c, o, now)
 	if err != nil {
 		return "", 1, err
+	}
+	if len(refs) == 0 && len(unlisted) > 0 {
+		return "no stuck resources found in what could be listed\n", 1, nil
 	}
 	if len(refs) == 0 {
 		return "no stuck resources found\n", 0, nil
@@ -194,7 +198,7 @@ func Run(ctx context.Context, c cluster.Client, o Options) (string, int, error) 
 		results[i].planClear(ctx, c, snap)
 	}
 	if !o.Apply {
-		return renderDryRun(o, results), 2, nil
+		return renderDryRun(o, results, now), 2, nil
 	}
 	return runApply(ctx, c, o, results, now)
 }
@@ -266,14 +270,6 @@ func detectOrphans(ctx context.Context, c cluster.Client, obj model.StuckObject)
 	return orphan.Detect(obj, candidates)
 }
 
-func allVerdicts(results []targetResult) []model.Verdict {
-	var vs []model.Verdict
-	for _, r := range results {
-		vs = append(vs, r.verdicts...)
-	}
-	return vs
-}
-
 // combinedState is DEAD only when every blocking finalizer is DEAD.
 func combinedState(verdicts []model.Verdict) model.State {
 	if len(verdicts) == 0 {
@@ -290,34 +286,22 @@ func combinedState(verdicts []model.Verdict) model.State {
 	return model.StateDead
 }
 
-func renderOut(o Options, verdicts []model.Verdict, p model.Plan) string {
-	if o.Output == "json" {
-		return render.JSON(verdicts, p)
-	}
-	return render.Human(verdicts, p)
-}
-
-func renderDryRun(o Options, results []targetResult) string {
-	var p model.Plan
+func renderDryRun(o Options, results []targetResult, now time.Time) string {
+	targets := make([]render.Target, 0, len(results))
 	for _, r := range results {
-		p.Actions = append(p.Actions, r.plan.Actions...)
+		t := render.Target{
+			Arg: cliTarget(r.obj.Ref), DeletedAt: r.obj.DeletionTimestamp, State: combinedState(r.verdicts),
+			Verdicts: r.verdicts, Plan: r.plan, Blocked: r.blocked,
+		}
+		if t.State == model.StateDead && r.blocked == "" {
+			t.Confirm = apply.Digest(r.obj.Ref, r.verdicts, r.obj.ResourceVersion, r.orphans)
+		}
+		targets = append(targets, t)
 	}
-	out := renderOut(o, allVerdicts(results), p)
 	if o.Output == "json" {
-		return out
+		return render.JSON(targets)
 	}
-	for _, r := range results {
-		if combinedState(r.verdicts) != model.StateDead {
-			continue
-		}
-		if r.blocked != "" {
-			out += "blocked: " + r.blocked + " — remove/fix the webhook, then re-run\n"
-			continue
-		}
-		d := apply.Digest(r.obj.Ref, r.verdicts, r.obj.ResourceVersion, r.orphans)
-		out += fmt.Sprintf("to apply: kubectl finalizer-doctor %s --apply --confirm=%s\n", cliTarget(r.obj.Ref), d)
-	}
-	return out
+	return render.Human(targets, now)
 }
 
 func runApply(ctx context.Context, c cluster.Client, o Options, results []targetResult, now time.Time) (string, int, error) {
@@ -326,7 +310,7 @@ func runApply(ctx context.Context, c cluster.Client, o Options, results []target
 	for _, r := range results {
 		var explanation string
 		if ask { // nobody has seen a dry-run yet
-			explanation = renderDryRun(o, []targetResult{r})
+			explanation = renderDryRun(o, []targetResult{r}, now)
 		}
 		if combinedState(r.verdicts) != model.StateDead || r.blocked != "" {
 			out.WriteString(explanation)
@@ -395,23 +379,31 @@ func runApply(ctx context.Context, c cluster.Client, o Options, results []target
 	return out.String(), 0, nil
 }
 
-func resolveTargets(ctx context.Context, c cluster.Client, o Options) ([]model.ResourceRef, error) {
+// resolveTargets returns the targets, and with --all the resources that could
+// not be listed.
+func resolveTargets(ctx context.Context, c cluster.Client, o Options, now time.Time) ([]model.ResourceRef, []string, error) {
 	if o.All {
-		refs, skipped, err := discover.Scan(ctx, c)
-		if len(skipped) > 0 && o.Warn != nil {
-			_, _ = fmt.Fprintf(o.Warn, "warning: API discovery failed for %s; objects there were not scanned\n", strings.Join(skipped, ", "))
+		s, err := discover.Scan(ctx, c, now.Add(-o.MinAge))
+		if err != nil {
+			return nil, nil, err
 		}
-		return refs, err
+		if len(s.Undiscovered) > 0 && o.Warn != nil {
+			_, _ = fmt.Fprintf(o.Warn, "warning: API discovery failed for %s; objects there were not scanned\n", strings.Join(s.Undiscovered, ", "))
+		}
+		if len(s.Unlisted) > 0 && o.Warn != nil {
+			_, _ = fmt.Fprintf(o.Warn, "warning: could not list %s; objects there were not checked\n", strings.Join(s.Unlisted, ", "))
+		}
+		return s.Refs, s.Unlisted, nil
 	}
 	t, err := discover.ParseTarget(o.Target, o.Namespace)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ref, err := resolveGVR(ctx, c, t)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return []model.ResourceRef{ref}, nil
+	return []model.ResourceRef{ref}, nil, nil
 }
 
 // resolveGVR turns a parsed target into a concrete GVR using discovery, falling
@@ -432,7 +424,11 @@ func resolveGVR(ctx context.Context, c cluster.Client, t discover.Target) (model
 					continue
 				}
 				if matchesResource(r, t.Resource) {
-					return model.ResourceRef{GVR: gv.WithResource(r.Name), Namespace: t.Namespace, Name: t.Name}, nil
+					ns := t.Namespace
+					if !r.Namespaced {
+						ns = "" // a cluster-scoped object has no namespace, whatever -n says
+					}
+					return model.ResourceRef{GVR: gv.WithResource(r.Name), Namespace: ns, Name: t.Name}, nil
 				}
 			}
 		}

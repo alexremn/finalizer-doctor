@@ -105,7 +105,7 @@ func TestStuckNamespaceOnDeadAPIServiceIsCleared(t *testing.T) {
 
 	// --all must survive the very discovery failure it is diagnosing, and find a
 	// namespace held only by spec.finalizers.
-	out, errOut, code := fd(t, "--all")
+	out, errOut, code := fd(t, "--all", "--min-age=0")
 	require.Equal(t, 2, code, out+errOut)
 	assert.Contains(t, out, "to apply: kubectl finalizer-doctor namespaces/"+ns+" --apply --confirm=")
 	assert.Contains(t, errOut, "warning: API discovery failed for e2e.finalizer-doctor.test/v1beta1")
@@ -114,17 +114,22 @@ func TestStuckNamespaceOnDeadAPIServiceIsCleared(t *testing.T) {
 	out, errOut, code = fd(t, "namespace/"+ns, "--output", "json")
 	require.Equal(t, 2, code, out+errOut)
 	var doc struct {
-		Verdicts []struct {
-			Finalizer   string `json:"finalizer"`
-			State       string `json:"state"`
-			SafeToClear bool   `json:"safeToClear"`
-		} `json:"verdicts"`
+		Targets []struct {
+			Target   string `json:"target"`
+			Verdicts []struct {
+				Finalizer   string `json:"finalizer"`
+				State       string `json:"state"`
+				SafeToClear bool   `json:"safeToClear"`
+			} `json:"verdicts"`
+		} `json:"targets"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &doc), out)
-	require.Len(t, doc.Verdicts, 1)
-	assert.Equal(t, "kubernetes", doc.Verdicts[0].Finalizer)
-	assert.Equal(t, "DEAD", doc.Verdicts[0].State)
-	assert.True(t, doc.Verdicts[0].SafeToClear)
+	require.Len(t, doc.Targets, 1)
+	assert.Equal(t, "namespaces/"+ns, doc.Targets[0].Target)
+	require.Len(t, doc.Targets[0].Verdicts, 1)
+	assert.Equal(t, "kubernetes", doc.Targets[0].Verdicts[0].Finalizer)
+	assert.Equal(t, "DEAD", doc.Targets[0].Verdicts[0].State)
+	assert.True(t, doc.Targets[0].Verdicts[0].SafeToClear)
 
 	out, errOut, code = fd(t, "ns/"+ns)
 	require.Equal(t, 2, code, out+errOut)

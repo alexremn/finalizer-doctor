@@ -57,6 +57,9 @@ func (f *Fake) List(_ context.Context, gvr schema.GroupVersionResource, ns strin
 	if e := f.err("List"); e != nil {
 		return nil, e
 	}
+	if e := f.err("List " + ListKey(gvr, ns)); e != nil {
+		return nil, e
+	}
 	l := f.Lists[ListKey(gvr, ns)]
 	if l == nil {
 		l = &unstructured.UnstructuredList{}

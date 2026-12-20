@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,7 +40,8 @@ func TestScanFindsOnlyStuck(t *testing.T) {
 		},
 	}
 
-	refs, skipped, err := Scan(context.Background(), f)
+	s, err := Scan(context.Background(), f, time.Now())
+	refs, skipped := s.Refs, s.Undiscovered
 	require.NoError(t, err)
 	assert.Empty(t, skipped)
 	require.Len(t, refs, 1)
@@ -74,7 +76,8 @@ func TestScanFindsStuckNamespaceDespiteDeadGroup(t *testing.T) {
 		}},
 	}
 
-	refs, skipped, err := Scan(context.Background(), f)
+	s, err := Scan(context.Background(), f, time.Now())
+	refs, skipped := s.Refs, s.Undiscovered
 	require.NoError(t, err)
 	assert.Equal(t, []string{"metrics.example.com/v1beta1"}, skipped)
 	require.Len(t, refs, 1)
