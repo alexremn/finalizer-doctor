@@ -68,9 +68,8 @@ func newRootCmd(code *int) *cobra.Command {
 				*code = 1
 				return err
 			}
-			if o.Namespace == "" {
-				o.Namespace = ns // the context's namespace, as kubectl does
-			}
+			o.ContextNamespace = ns // used without -n, as kubectl does
+			o.ConnArgs = connArgs(kubeconfig, kcontext, as, asGroups)
 			o.Warn = cmd.ErrOrStderr()
 			if isTTY() {
 				o.Prompt = func(explanation string) string {
@@ -121,6 +120,9 @@ func parseOwners(values []string, all bool) (map[string]string, error) {
 		ns, name, _ := strings.Cut(workload, "/")
 		if !ok || fin == "" || ns == "" || name == "" || strings.Contains(name, "/") {
 			return nil, &InvalidInvocation{Msg: fmt.Sprintf("invalid --owner %q: want finalizer=namespace/name", v)}
+		}
+		if _, dup := owners[fin]; dup {
+			return nil, &InvalidInvocation{Msg: fmt.Sprintf("--owner %s is given twice", fin)}
 		}
 		owners[fin] = workload
 	}

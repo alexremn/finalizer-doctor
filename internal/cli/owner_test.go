@@ -95,3 +95,39 @@ func TestOwnerMustNameAnUnattributedFinalizerOfTheTarget(t *testing.T) {
 		assert.ErrorAs(t, err, &inv, fin)
 	}
 }
+
+func TestOwnerForATargetThatFinishedDeletingIsNotAnError(t *testing.T) {
+	f := uninstalled(gone)()
+	calls := 0
+	get := f.GetFn
+	f.GetFn = func(ctx context.Context, gvr schema.GroupVersionResource, ns, name string) (*unstructured.Unstructured, error) {
+		if calls++; calls > 1 && gvr.Group != "apps" { // gone after the first read
+			return notFound(ctx, gvr, ns, name)
+		}
+		return get(ctx, gvr, ns, name)
+	}
+	out, code := run(t, f, Options{Target: widgetOpts.Target, Namespace: "team-a", Owners: claim})
+	assert.Equal(t, 0, code)
+	assert.Equal(t, "no stuck resources found\n", out)
+}
+
+// A namespace that does not exist cannot be told apart from a typo in it.
+func TestOwnerInANamespaceThatDoesNotExistIsUnknown(t *testing.T) {
+	f := uninstalled(gone)()
+	get := f.GetFn
+	f.GetFn = func(ctx context.Context, gvr schema.GroupVersionResource, ns, name string) (*unstructured.Unstructured, error) {
+		if gvr.Resource == "namespaces" && name == "ops" {
+			return notFound(ctx, gvr, ns, name)
+		}
+		return get(ctx, gvr, ns, name)
+	}
+	out, _ := run(t, f, Options{Target: widgetOpts.Target, Namespace: "team-a", Owners: claim})
+	assert.Contains(t, out, "verdict:          UNKNOWN")
+	assert.Contains(t, out, "namespace ops does not exist")
+}
+
+func TestApplyCommandKeepsTheConnectionFlags(t *testing.T) {
+	o := Options{Target: widgetOpts.Target, Namespace: "team-a", Owners: claim, ConnArgs: connArgs("/k/config", "staging", "dev", []string{"ops"})}
+	out, _ := run(t, uninstalled(gone)(), o)
+	assert.Contains(t, out, "--kubeconfig=/k/config --context=staging --as=dev --as-group=ops --owner ")
+}

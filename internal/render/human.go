@@ -51,7 +51,7 @@ func Human(targets []Target, now time.Time) string {
 			fmt.Fprintf(&b, "  stuck inside:     %s\n", in)
 		}
 		if t.Blocked != "" {
-			fmt.Fprintf(&b, "blocked: %s — remove/fix the webhook, then re-run\n", t.Blocked)
+			fmt.Fprintf(&b, "blocked: %s — remove/fix the webhook, then re-run\n", oneLine(t.Blocked))
 		}
 		if cmd := t.ApplyCommand(); cmd != "" {
 			fmt.Fprintf(&b, "to apply: %s\n", cmd)
@@ -60,11 +60,16 @@ func Human(targets []Target, now time.Time) string {
 	return Printable(b.String())
 }
 
-// Printable replaces control characters, which could come from the cluster in a
-// name or a status message, so that output cannot steer the terminal.
+// oneLine collapses whitespace, so that text from the cluster (a status
+// message, a webhook's error) cannot start a line of its own.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// Printable replaces control and format characters (such as bidi overrides),
+// which could come from the cluster in a name or a status message, so that
+// output cannot steer the terminal or show text in another order.
 func Printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
 			return '?'
 		}
 		return r
@@ -74,11 +79,11 @@ func Printable(s string) string {
 func writeVerdicts(b *strings.Builder, verdicts []model.Verdict, plan model.Plan) {
 	for _, v := range verdicts {
 		fmt.Fprintf(b, "blocking finalizer: %s\n", v.Finalizer)
-		fmt.Fprintf(b, "  attributed to:    %s [%s]\n", v.Owner.MatchReason, v.Owner.Kind)
+		fmt.Fprintf(b, "  attributed to:    %s [%s]\n", oneLine(v.Owner.MatchReason), v.Owner.Kind)
 		fmt.Fprintf(b, "  verdict:          %s\n", v.State)
 		fmt.Fprintln(b, "  evidence:")
 		for _, e := range v.Evidence {
-			fmt.Fprintf(b, "    %s %s\n", e.Class.Tag(), e.Observed)
+			fmt.Fprintf(b, "    %s %s\n", e.Class.Tag(), oneLine(e.Observed))
 		}
 		if v.Advice != "" {
 			fmt.Fprintf(b, "  try first:        %s\n", v.Advice)

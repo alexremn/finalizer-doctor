@@ -99,11 +99,15 @@ func cliTarget(ref model.ResourceRef) string {
 	return t
 }
 
-// ownerArgs renders the --owner claims as arguments, in a stable order.
-func ownerArgs(owners map[string]string) string {
+// applyArgs renders, for the printed apply command, the connection flags and
+// the --owner claims, so that apply runs as the dry-run did.
+func applyArgs(o Options) string {
 	var s string
-	for _, fin := range slices.Sorted(maps.Keys(owners)) {
-		s += " --owner " + shellArg(fin+"="+owners[fin])
+	for _, a := range o.ConnArgs {
+		s += " " + shellArg(a)
+	}
+	for _, fin := range slices.Sorted(maps.Keys(o.Owners)) {
+		s += " --owner " + shellArg(fin+"="+o.Owners[fin])
 	}
 	return s
 }
@@ -155,8 +159,13 @@ type Options struct {
 	AuditFile string            // optional path to append audit records to
 	MinAge    time.Duration     // --all skips objects deleted more recently than this
 	Owners    map[string]string // --owner: finalizer -> "namespace/name" of its controller's workload
-	Warn      io.Writer         // non-fatal notes (stderr); nil discards them
-	Now       time.Time
+	ConnArgs  []string          // --kubeconfig, --context, --as...: repeated in the printed apply command
+
+	// ContextNamespace is the kubeconfig context's namespace, for a namespaced
+	// target given without -n (Namespace holds only an explicit -n).
+	ContextNamespace string
+	Warn             io.Writer // non-fatal notes (stderr); nil discards them
+	Now              time.Time
 
 	// Prompt shows the operator what apply will do and returns the name they type.
 	// nil when there is no terminal: then only --confirm authorizes.
@@ -189,11 +198,9 @@ func Run(ctx context.Context, c cluster.Client, o Options) (string, int, error) 
 	if err != nil {
 		return "", 1, err
 	}
-	if len(refs) == 0 && len(unlisted) > 0 {
-		return "no stuck resources found in what could be listed\n", 1, nil
-	}
 	if len(refs) == 0 {
-		return "no stuck resources found\n", 0, nil
+		out, code := nothingStuck(o, unlisted)
+		return out, code, nil
 	}
 
 	// RBAC pre-flight for a single target: fail fast with a clear message rather
@@ -222,22 +229,23 @@ func Run(ctx context.Context, c cluster.Client, o Options) (string, int, error) 
 	if err != nil {
 		return "", 1, err
 	}
-	if unused := unusedClaims(o.Owners, results); len(unused) > 0 {
-		return "", 1, &InvalidInvocation{Msg: fmt.Sprintf("--owner %s: no such finalizer on the target, or it is attributed already", strings.Join(unused, ", "))}
-	}
 	if len(results) == 0 {
 		// Every target finished deleting (or became unreadable) since it was found.
-		return "no stuck resources found\n", 0, nil
+		out, code := nothingStuck(o, unlisted)
+		return out, code, nil
+	}
+	if unused := unusedClaims(o.Owners, results); len(unused) > 0 {
+		return "", 1, &InvalidInvocation{Msg: fmt.Sprintf("--owner %s: no such finalizer on the target, or it is attributed already", strings.Join(unused, ", "))}
 	}
 
 	for i := range results {
 		results[i].planClear(ctx, c, snap)
 		if !o.Apply && results[i].obj.Ref.GVR.Resource == "namespaces" {
-			results[i].inside = stuckInside(ctx, c, results[i].obj.Ref.Name)
+			results[i].inside = stuckInside(ctx, c, results[i].obj.Ref.Name, o.Warn)
 		}
 	}
 	if !o.Apply {
-		return renderDryRun(o, results, now), 2, nil
+		return renderDryRun(o, results, now, unlisted), 2, nil
 	}
 	return runApply(ctx, c, o, results, now)
 }
@@ -304,21 +312,44 @@ func orphanScanNamespace(obj model.StuckObject) string {
 	return obj.Ref.Namespace
 }
 
+// connArgs repeats the connection flags that were given, for the printed apply
+// command. The "--flag=value" form keeps a value starting with "-" a value.
+func connArgs(kubeconfig, kcontext, as string, asGroups []string) []string {
+	var args []string
+	for _, f := range []struct{ name, value string }{{"kubeconfig", kubeconfig}, {"context", kcontext}, {"as", as}} {
+		if f.value != "" {
+			args = append(args, "--"+f.name+"="+f.value)
+		}
+	}
+	for _, g := range asGroups {
+		args = append(args, "--as-group="+g)
+	}
+	return args
+}
+
 var workloadKinds = map[string]string{"deployments": "Deployment", "statefulsets": "StatefulSet", "daemonsets": "DaemonSet"}
 
 // workloadsNamed reads the Deployment, StatefulSet and DaemonSet named
-// "namespace/name": which exist, and whether any could not be read.
-func workloadsNamed(ctx context.Context, c cluster.Client, workload string) ([]string, bool) {
+// "namespace/name": which exist, and why the answer is not certain ("" if it
+// is). A missing namespace is not certain: it is more likely a typo than proof.
+func workloadsNamed(ctx context.Context, c cluster.Client, workload string) ([]string, string) {
 	ns, name, _ := strings.Cut(workload, "/")
+	_, err := c.Get(ctx, schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}, "", ns)
+	switch {
+	case apierrors.IsNotFound(err):
+		return nil, "namespace " + ns + " does not exist; check the --owner claim"
+	case err != nil:
+		return nil, "could not read namespace " + ns
+	}
 	var found []string
-	unreadable := false
+	unreadable := ""
 	for _, res := range []string{"deployments", "statefulsets", "daemonsets"} {
 		_, err := c.Get(ctx, schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: res}, ns, name)
 		switch {
 		case err == nil:
 			found = append(found, workloadKinds[res])
 		case !apierrors.IsNotFound(err):
-			unreadable = true
+			unreadable = "could not read the Deployments, StatefulSets or DaemonSets named " + workload
 		}
 	}
 	return found, unreadable
@@ -345,9 +376,12 @@ func unusedClaims(owners map[string]string, results []targetResult) []string {
 
 // stuckInside lists the stuck objects in the namespace, as arguments for this
 // tool: a namespace cannot finish deleting before they do.
-func stuckInside(ctx context.Context, c cluster.Client, ns string) []string {
+func stuckInside(ctx context.Context, c cluster.Client, ns string, warn io.Writer) []string {
 	objs, err := discover.NamespaceObjects(ctx, c, ns)
 	if err != nil {
+		if warn != nil {
+			_, _ = fmt.Fprintf(warn, "warning: could not list the objects in namespace %s: %v\n", ns, err)
+		}
 		return nil
 	}
 	var out []string
@@ -387,11 +421,27 @@ func combinedState(verdicts []model.Verdict) model.State {
 	return model.StateDead
 }
 
-func renderDryRun(o Options, results []targetResult, now time.Time) string {
+// nothingStuck is the output when no target is stuck: exit 1 if the scan could
+// not list everything, since then nothing found does not mean nothing stuck.
+func nothingStuck(o Options, unlisted []string) (string, int) {
+	code := 0
+	if len(unlisted) > 0 {
+		code = 1
+	}
+	switch {
+	case o.Output == "json":
+		return render.JSON(nil, unlisted), code
+	case code == 1:
+		return "no stuck resources found in what could be listed\n", code
+	}
+	return "no stuck resources found\n", code
+}
+
+func renderDryRun(o Options, results []targetResult, now time.Time, unlisted []string) string {
 	targets := make([]render.Target, 0, len(results))
 	for _, r := range results {
 		t := render.Target{
-			Arg: cliTarget(r.obj.Ref), ApplyArgs: ownerArgs(o.Owners), DeletedAt: r.obj.DeletionTimestamp, State: combinedState(r.verdicts),
+			Arg: cliTarget(r.obj.Ref), ApplyArgs: applyArgs(o), DeletedAt: r.obj.DeletionTimestamp, State: combinedState(r.verdicts),
 			Verdicts: r.verdicts, Plan: r.plan, Blocked: r.blocked, StuckInside: r.inside,
 		}
 		if t.State == model.StateDead && r.blocked == "" {
@@ -400,7 +450,7 @@ func renderDryRun(o Options, results []targetResult, now time.Time) string {
 		targets = append(targets, t)
 	}
 	if o.Output == "json" {
-		return render.JSON(targets)
+		return render.JSON(targets, unlisted)
 	}
 	return render.Human(targets, now)
 }
@@ -411,7 +461,7 @@ func runApply(ctx context.Context, c cluster.Client, o Options, results []target
 	for _, r := range results {
 		var explanation string
 		if ask { // nobody has seen a dry-run yet
-			explanation = renderDryRun(o, []targetResult{r}, now)
+			explanation = renderDryRun(o, []targetResult{r}, now, nil)
 		}
 		if combinedState(r.verdicts) != model.StateDead || r.blocked != "" {
 			out.WriteString(explanation)
@@ -481,8 +531,6 @@ func runApply(ctx context.Context, c cluster.Client, o Options, results []target
 	return out.String(), 0, nil
 }
 
-// resolveTargets returns the targets, and with --all the resources that could
-// not be listed.
 // result says whether the object went away after apply.
 func result(ctx context.Context, c cluster.Client, ref model.ResourceRef) string {
 	cur, err := c.Get(ctx, ref.GVR, ref.Namespace, ref.Name)
@@ -493,12 +541,14 @@ func result(ctx context.Context, c cluster.Client, ref model.ResourceRef) string
 		return fmt.Sprintf("result: could not read %s again: %v\n", cliTarget(ref), err)
 	}
 	spec, _, _ := unstructured.NestedStringSlice(cur.Object, "spec", "finalizers")
-	if held := append(cur.GetFinalizers(), spec...); len(held) > 0 {
+	if held := slices.Concat(cur.GetFinalizers(), spec); len(held) > 0 {
 		return fmt.Sprintf("result: %s is still deleting, held by %s\n", cliTarget(ref), strings.Join(held, ", "))
 	}
 	return fmt.Sprintf("result: %s has no finalizers left; it should be gone shortly\n", cliTarget(ref))
 }
 
+// resolveTargets returns the targets, and with --all the resources that could
+// not be listed.
 func resolveTargets(ctx context.Context, c cluster.Client, o Options, now time.Time) ([]model.ResourceRef, []string, error) {
 	if o.All {
 		s, err := discover.Scan(ctx, c, now.Add(-o.MinAge))
@@ -517,7 +567,7 @@ func resolveTargets(ctx context.Context, c cluster.Client, o Options, now time.T
 	if err != nil {
 		return nil, nil, err
 	}
-	ref, err := resolveGVR(ctx, c, t)
+	ref, err := resolveGVR(ctx, c, t, o.ContextNamespace)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -525,8 +575,10 @@ func resolveTargets(ctx context.Context, c cluster.Client, o Options, now time.T
 }
 
 // resolveGVR turns a parsed target into a concrete GVR using discovery, falling
-// back to a v1 guess when discovery does not list the resource.
-func resolveGVR(ctx context.Context, c cluster.Client, t discover.Target) (model.ResourceRef, error) {
+// back to a v1 guess when discovery does not list the resource. A namespaced
+// kind given without -n gets contextNS; an undiscovered one, whose scope is
+// unknown, does not.
+func resolveGVR(ctx context.Context, c cluster.Client, t discover.Target, contextNS string) (model.ResourceRef, error) {
 	lists, _, err := cluster.PreferredResources(ctx, c)
 	if err == nil {
 		for _, rl := range lists {
@@ -543,8 +595,11 @@ func resolveGVR(ctx context.Context, c cluster.Client, t discover.Target) (model
 				}
 				if matchesResource(r, t.Resource) {
 					ns := t.Namespace
-					if !r.Namespaced {
+					switch {
+					case !r.Namespaced:
 						ns = "" // a cluster-scoped object has no namespace, whatever -n says
+					case ns == "":
+						ns = contextNS
 					}
 					return model.ResourceRef{GVR: gv.WithResource(r.Name), Namespace: ns, Name: t.Name}, nil
 				}
