@@ -123,14 +123,19 @@ The guardrails between a verdict and a mutation:
   out: the plan is shown and you type the resource name.
 - **Per-action re-verify** — the verdict is re-checked immediately before every
   irreversible action; a recovered controller aborts the run.
-- **Ordered remediation** — refuse if a `failurePolicy=Fail` webhook with dead
-  backing would reject the patch, clean true orphans first (objects owned by the
+- **Ordered remediation** — refuse if a `failurePolicy=Fail` webhook whose Service
+  is gone or has no ready endpoint would reject the change (its rules, scope and
+  selectors are matched as the API server matches them; `matchConditions` are not
+  evaluated), clean true orphans first (objects owned by the
   target and by nothing else, all listed in the dry-run), then clear the finalizer.
-- **All or nothing** — before a plan with several steps starts, the API server must
-  accept every finalizer clear in a server-side dry run.
-- **Targeted patch** — removes only the dead finalizer; namespaces use the
-  `/finalize` subresource with a `resourceVersion` precondition; the namespace
-  `spec` and `metadata` finalizers are gated jointly.
+- **All or nothing** — before anything changes, your permission for every step is
+  checked, and the API server must accept every step of a plan with several steps
+  in a server-side dry run. If somebody else writes the object in between, the
+  step is re-verified and tried again, up to three times.
+- **Targeted patch** — removes only the dead finalizer, with a `resourceVersion`
+  precondition; a namespace's `spec.finalizers` are removed through the
+  `/finalize` subresource, `kubernetes` last. The namespace `spec` and `metadata`
+  finalizers are gated jointly.
 
 ## Contributing
 
