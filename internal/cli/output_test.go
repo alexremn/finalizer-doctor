@@ -137,10 +137,39 @@ current-context: with-ns
 	path := filepath.Join(dir, "config")
 	require.NoError(t, os.WriteFile(path, []byte(kubeconfig), 0o600))
 	for ctx, want := range map[string]string{"": "team-x", "without": "default"} {
-		_, ns, err := buildClient(path, ctx, time.Second)
+		_, ns, err := restConfig(path, ctx, time.Second, "", nil)
 		require.NoError(t, err)
 		assert.Equal(t, want, ns, "context %q", ctx)
 	}
+}
+
+func TestImpersonationIsPassedToTheAPIServer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	require.NoError(t, os.WriteFile(path, []byte(`apiVersion: v1
+kind: Config
+clusters: [{name: c, cluster: {server: "https://127.0.0.1:1"}}]
+users: [{name: u, user: {token: t}}]
+contexts: [{name: x, context: {cluster: c, user: u}}]
+current-context: x
+`), 0o600))
+	cfg, _, err := restConfig(path, "", time.Second, "jane", []string{"ops", "sre"})
+	require.NoError(t, err)
+	assert.Equal(t, "jane", cfg.Impersonate.UserName)
+	assert.Equal(t, []string{"ops", "sre"}, cfg.Impersonate.Groups)
+}
+
+func TestShortFlagsAndCompletion(t *testing.T) {
+	var code int
+	root := newRootCmd(&code)
+	assert.Equal(t, "o", root.Flags().Lookup("output").Shorthand)
+	for _, f := range []string{"as", "as-group"} {
+		assert.NotNil(t, root.Flags().Lookup(f), f)
+	}
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"__complete", "ns/x", "--output", ""})
+	require.NoError(t, root.Execute())
+	assert.Contains(t, out.String(), "human\njson\n")
 }
 
 func TestClusterScopedTargetIgnoresTheNamespace(t *testing.T) {

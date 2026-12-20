@@ -1,0 +1,3 @@
+#!/bin/sh
+# kubectl (1.26+) runs this to complete `kubectl fid ...`.
+exec kubectl-fid __complete "$@"
