@@ -119,7 +119,7 @@ type Options struct {
 	All       bool
 	Apply     bool
 	Confirm   string
-	Verdict   string    // "strict" | "score"
+	Verdict   string    // only "strict"; the flag is deprecated
 	Output    string    // "human" | "json"
 	AuditFile string    // optional path to append audit records to
 	Warn      io.Writer // non-fatal notes (stderr); nil discards them
@@ -181,7 +181,7 @@ func Run(ctx context.Context, c cluster.Client, o Options) (string, int, error) 
 		}
 	}
 
-	snap, results, err := diagnose(ctx, c, refs, now, strategyFor(o))
+	snap, results, err := diagnose(ctx, c, refs, now)
 	if err != nil {
 		return "", 1, err
 	}
@@ -219,15 +219,8 @@ func (r *targetResult) planClear(ctx context.Context, c cluster.Client, snap mod
 	r.plan = plan.Build(r.obj, r.verdicts, r.orphans, false)
 }
 
-func strategyFor(o Options) verdict.Verdicter {
-	if o.Verdict == "score" {
-		return verdict.Score{}
-	}
-	return verdict.Strict{}
-}
-
 // diagnose builds a snapshot for the given refs and verdicts every finalizer.
-func diagnose(ctx context.Context, c cluster.Client, refs []model.ResourceRef, now time.Time, strat verdict.Verdicter) (model.Snapshot, []targetResult, error) {
+func diagnose(ctx context.Context, c cluster.Client, refs []model.ResourceRef, now time.Time) (model.Snapshot, []targetResult, error) {
 	snap, err := snapshot.Build(ctx, c, refs, now)
 	if err != nil {
 		return model.Snapshot{}, nil, fmt.Errorf("snapshot: %w", err)
@@ -245,7 +238,7 @@ func diagnose(ctx context.Context, c cluster.Client, refs []model.ResourceRef, n
 			}
 			owner := mapping.Map(fin, snap)
 			ev := probe.For(owner, snap)
-			tr.verdicts = append(tr.verdicts, strat.Verdict(owner, ev))
+			tr.verdicts = append(tr.verdicts, verdict.Strict{}.Verdict(owner, ev))
 		}
 		out = append(out, tr)
 	}
@@ -360,7 +353,7 @@ func runApply(ctx context.Context, c cluster.Client, o Options, results []target
 		// finalizer-bearing object), but pins the action target's OWN
 		// resourceVersion so each mutation has a correct precondition.
 		reverify := func(actionRef model.ResourceRef) (apply.ReverifyResult, error) {
-			_, rr, err := diagnose(ctx, c, []model.ResourceRef{target}, now, strategyFor(o))
+			_, rr, err := diagnose(ctx, c, []model.ResourceRef{target}, now)
 			if err != nil || len(rr) == 0 {
 				return apply.ReverifyResult{State: model.StateUnknown}, err
 			}

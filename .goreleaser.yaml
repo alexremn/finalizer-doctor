@@ -44,7 +44,7 @@ release:
 
     ### Highlights
     - 🩺 **Diagnose any finalizer-blocked resource** — namespaces, CRs, PVs, arbitrary CRDs.
-    - ⚖️ **Evidence-based verdict** (`strict` default, `score` opt-in) — clears only on hard proof the owner is dead; a live or unreadable signal vetoes it, and time alone never does.
+    - ⚖️ **Evidence-based verdict** — clears only on hard proof the owner is dead; a live or unreadable signal vetoes it, and time alone never does.
     - 🧹 **Safe ordering** — clean true orphans first, refuse on a dead-backed `failurePolicy=Fail` webhook, clear the finalizer last.
     - 🔒 **Proof-bound apply** — `--confirm` digest + per-action re-verify + `resourceVersion` preconditions + RBAC pre-flight.
     - 📦 **Homebrew, krew, or static binaries** — `kubectl finalizer-doctor` (alias `kubectl fid`).

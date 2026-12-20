@@ -62,7 +62,7 @@ func UnavailableAPIService(as unstructured.Unstructured, snap model.Snapshot) *m
 		e.Source, e.Class = model.SourceServices, model.ClassUnreadable
 		e.Observed = observed + "; could not read Services to tell whether it is gone"
 	case status == "False" && !snap.HasService(ns, name):
-		e.Class, e.Weight = model.ClassDeadHard, 40
+		e.Class = model.ClassDeadHard
 		e.Observed = fmt.Sprintf("%s; its Service %s/%s does not exist", observed, ns, name)
 	default:
 		e.Class = model.ClassLive

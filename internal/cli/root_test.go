@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"testing"
@@ -84,4 +85,23 @@ func TestRunApplyRefusesNonDeadTarget(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, code)
 	assert.Contains(t, out, "refused")
+}
+
+// Score mode was removed in v0.2.0: it never reached a different verdict.
+// --verdict strict keeps working so existing scripts do not break.
+func TestScoreModeIsGoneButStrictIsStillAccepted(t *testing.T) {
+	for verdict, removed := range map[string]bool{"score": true, "strict": false} {
+		var code int
+		root := newRootCmd(&code)
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		root.SetArgs([]string{"ns/x", "--verdict", verdict, "--kubeconfig", "/nonexistent/kubeconfig"})
+		err := root.Execute()
+		require.Error(t, err, verdict) // strict gets as far as the missing kubeconfig
+		var inv *InvalidInvocation
+		assert.Equal(t, removed, errors.As(err, &inv), "%s: %v", verdict, err)
+		if removed {
+			assert.Contains(t, err.Error(), "removed in v0.2.0")
+		}
+	}
 }

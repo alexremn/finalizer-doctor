@@ -3,11 +3,6 @@ package verdict
 
 import "github.com/alexremn/finalizer-doctor/internal/model"
 
-// Verdicter is the pluggable verdict strategy.
-type Verdicter interface {
-	Verdict(owner model.OwnerCandidate, ev []model.Evidence) model.Verdict
-}
-
 // livenessSources are the sources whose unreadability vetoes a DEAD verdict.
 var livenessSources = map[model.Source]bool{
 	model.SourceEndpointSlices: true,
@@ -34,13 +29,12 @@ func unreadableLiveness(ev []model.Evidence) bool {
 	return false
 }
 
-func finalize(owner model.OwnerCandidate, ev []model.Evidence, state model.State, score *int) model.Verdict {
+func finalize(owner model.OwnerCandidate, ev []model.Evidence, state model.State) model.Verdict {
 	return model.Verdict{
 		Finalizer:   owner.Finalizer,
 		Owner:       owner,
 		State:       state,
 		Evidence:    ev,
 		SafeToClear: state == model.StateDead,
-		Score:       score,
 	}
 }

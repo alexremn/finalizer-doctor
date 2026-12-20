@@ -27,7 +27,6 @@ type Verdict struct {
 	State       State
 	Evidence    []Evidence
 	SafeToClear bool
-	Score       *int   // set only in score mode
 	Advice      string // a safer step to try before clearing; "" if none
 }
 

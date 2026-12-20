@@ -77,7 +77,8 @@ func newRootCmd(code *int) *cobra.Command {
 	f.BoolVar(&o.All, "all", false, "scan the whole cluster for stuck objects (read-only)")
 	f.BoolVar(&o.Apply, "apply", false, "enable mutation (default off -> dry-run/explain)")
 	f.StringVar(&o.Confirm, "confirm", "", "proof-bound digest from the dry-run (required without a terminal)")
-	f.StringVar(&o.Verdict, "verdict", "strict", "verdict strategy: strict|score")
+	f.StringVar(&o.Verdict, "verdict", "strict", "verdict strategy (strict is the only one)")
+	_ = f.MarkDeprecated("verdict", "strict is the only verdict strategy; drop the flag")
 	f.StringVar(&o.Output, "output", "human", "output format: human|json")
 	f.StringVarP(&o.Namespace, "namespace", "n", "", "namespace for namespaced targets")
 	f.StringVar(&kubeconfig, "kubeconfig", "", "path to the kubeconfig file")
@@ -95,8 +96,10 @@ func validate(o Options) error {
 	switch {
 	case o.Apply && o.All:
 		return errApplyWithAll
-	case o.Verdict != "strict" && o.Verdict != "score":
-		return &InvalidInvocation{Msg: fmt.Sprintf("invalid --verdict %q: want strict|score", o.Verdict)}
+	case o.Verdict == "score":
+		return &InvalidInvocation{Msg: "--verdict score was removed in v0.2.0: it never reached a different verdict than strict"}
+	case o.Verdict != "strict":
+		return &InvalidInvocation{Msg: fmt.Sprintf("invalid --verdict %q: strict is the only verdict strategy", o.Verdict)}
 	case o.Output != "human" && o.Output != "json":
 		return &InvalidInvocation{Msg: fmt.Sprintf("invalid --output %q: want human|json", o.Output)}
 	}
