@@ -7,8 +7,8 @@
 Output demo.gif
 Set Shell "bash"
 Set FontSize 16
-Set Width 1300
-Set Height 470
+Set Width 1500
+Set Height 580
 Set Theme "GitHub Dark"
 Set TypingSpeed 35ms
 Set Padding 20
@@ -34,7 +34,7 @@ Type "kubectl finalizer-doctor ns/payments-preview --apply" Sleep 400ms Enter
 Wait+Screen@60s /Type the resource name/
 Sleep 2500ms
 Type "payments-preview" Sleep 600ms Enter
-Wait+Screen@60s /applied:/
+Wait+Screen@60s /result:/
 Sleep 2500ms
 Type "kubectl get namespace payments-preview" Sleep 300ms Enter
 Sleep 4s
