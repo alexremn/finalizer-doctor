@@ -46,6 +46,10 @@ type StuckObject struct {
 	NamespaceConditions []Condition // populated for namespace targets
 	ResourceVersion     string
 	APIVersion          string
+	Labels              map[string]string
+	// NamespaceLabels are the labels of the namespace a namespaced object is in;
+	// nil when they could not be read.
+	NamespaceLabels map[string]string
 }
 
 // AllFinalizers returns metadata + spec finalizers combined.

@@ -50,3 +50,19 @@ func TestPlanWebhookBlockerRefuses(t *testing.T) {
 	assert.Empty(t, p.Actions)
 	assert.NotEmpty(t, p.Notes)
 }
+
+func TestPlanRemovesEveryNamespaceSpecFinalizerThroughFinalize(t *testing.T) {
+	obj := model.StuckObject{Ref: nsRef(), SpecFinalizers: []string{"kubernetes", "example.io/x"}, MetadataFinalizers: []string{"example.io/x"}}
+	verdicts := []model.Verdict{
+		{Finalizer: "example.io/x", State: model.StateDead},
+		{Finalizer: "kubernetes", State: model.StateDead},
+		{Finalizer: "example.io/x", State: model.StateDead},
+	}
+	p := Build(obj, verdicts, nil, false)
+
+	var kinds []string
+	for _, a := range p.Actions {
+		kinds = append(kinds, string(a.Kind)+" "+a.Finalizer)
+	}
+	assert.Equal(t, []string{"ClearFinalizer example.io/x", "FinalizeNamespace example.io/x", "FinalizeNamespace kubernetes"}, kinds)
+}

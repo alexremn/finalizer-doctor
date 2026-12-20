@@ -5,8 +5,13 @@ package webhook
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/alexremn/finalizer-doctor/internal/model"
 )
@@ -14,11 +19,12 @@ import (
 const serviceNameLabel = "kubernetes.io/service-name"
 
 // Blocks reports whether a failurePolicy=Fail webhook with a dead backing service
-// would intercept an UPDATE/PATCH to ref, and a human-readable reason. It is
+// would intercept an UPDATE/PATCH of obj (or of its subresource, such as
+// "finalize"), and a human-readable reason. matchConditions are not evaluated. It is
 // conservative against false refusals: if a backing service's readiness cannot be
 // determined, it does not treat the webhook as a blocker (apply.Execute still asks
 // the API server before it changes anything).
-func Blocks(snap model.Snapshot, ref model.ResourceRef) (bool, string) {
+func Blocks(snap model.Snapshot, obj model.StuckObject, subresource string) (bool, string) {
 	configs := make([]unstructured.Unstructured, 0, len(snap.RawValidating)+len(snap.RawMutating))
 	configs = append(configs, snap.RawValidating...)
 	configs = append(configs, snap.RawMutating...)
@@ -33,7 +39,7 @@ func Blocks(snap model.Snapshot, ref model.ResourceRef) (bool, string) {
 			if fp, _, _ := unstructured.NestedString(m, "failurePolicy"); fp == "Ignore" {
 				continue // default is Fail; only an explicit Ignore is non-blocking
 			}
-			if !rulesMatch(m, ref) {
+			if !rulesMatch(m, obj.Ref, subresource) || !selected(m, obj) {
 				continue
 			}
 			ns, name, ok := serviceRef(m)
@@ -52,25 +58,69 @@ func Blocks(snap model.Snapshot, ref model.ResourceRef) (bool, string) {
 	return false, ""
 }
 
-func rulesMatch(webhook map[string]any, ref model.ResourceRef) bool {
+func rulesMatch(webhook map[string]any, ref model.ResourceRef, subresource string) bool {
 	rules, _, _ := unstructured.NestedSlice(webhook, "rules")
 	for _, r := range rules {
 		rm, ok := r.(map[string]any)
 		if !ok {
 			continue
 		}
-		if !sliceMatches(rm, "operations", "UPDATE") {
+		if !sliceMatches(rm, "operations", "UPDATE") || !sliceMatches(rm, "apiGroups", ref.GVR.Group) || !inScope(rm, ref) {
 			continue
 		}
-		if !sliceMatches(rm, "apiGroups", ref.GVR.Group) {
-			continue
+		resources, _, _ := unstructured.NestedStringSlice(rm, "resources")
+		if slices.ContainsFunc(resources, func(p string) bool { return resourceMatches(p, ref.GVR.Resource, subresource) }) {
+			return true
 		}
-		if !sliceMatches(rm, "resources", ref.GVR.Resource) {
-			continue
-		}
-		return true
 	}
 	return false
+}
+
+// resourceMatches follows the API server: "*" is every resource but no
+// subresource, "*/*" everything, "pods/*" and "*/status" what they say.
+func resourceMatches(pattern, resource, subresource string) bool {
+	if pattern == "*/*" {
+		return true
+	}
+	if subresource == "" {
+		return pattern == "*" || pattern == resource
+	}
+	res, sub, ok := strings.Cut(pattern, "/")
+	return ok && (res == "*" || res == resource) && (sub == "*" || sub == subresource)
+}
+
+func inScope(rule map[string]any, ref model.ResourceRef) bool {
+	scope, _, _ := unstructured.NestedString(rule, "scope")
+	return scope == "" || scope == "*" || (scope == "Cluster") == (ref.Namespace == "")
+}
+
+// selected applies the webhook's namespaceSelector and objectSelector. Labels
+// that could not be read, or a selector that cannot be parsed, select.
+func selected(webhook map[string]any, obj model.StuckObject) bool {
+	switch {
+	case obj.Ref.GVR.Resource == "namespaces": // a namespace is matched on its own labels
+		if !selects(webhook, "namespaceSelector", obj.Labels) {
+			return false
+		}
+	case obj.Ref.Namespace != "" && obj.NamespaceLabels != nil:
+		if !selects(webhook, "namespaceSelector", obj.NamespaceLabels) {
+			return false
+		}
+	}
+	return selects(webhook, "objectSelector", obj.Labels)
+}
+
+func selects(webhook map[string]any, field string, set map[string]string) bool {
+	raw, found, _ := unstructured.NestedMap(webhook, field)
+	if !found {
+		return true
+	}
+	var ls metav1.LabelSelector
+	if runtime.DefaultUnstructuredConverter.FromUnstructured(raw, &ls) != nil {
+		return true
+	}
+	sel, err := metav1.LabelSelectorAsSelector(&ls)
+	return err != nil || sel.Matches(labels.Set(set))
 }
 
 // sliceMatches reports whether the named string slice contains "*" or want.

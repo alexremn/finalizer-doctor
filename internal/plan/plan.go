@@ -2,7 +2,11 @@
 // (safety-model.md §6, §8; verdict-engine.md §9.4-9.5).
 package plan
 
-import "github.com/alexremn/finalizer-doctor/internal/model"
+import (
+	"slices"
+
+	"github.com/alexremn/finalizer-doctor/internal/model"
+)
 
 // Build produces the plan. It refuses (no actions) unless every blocking
 // finalizer is DEAD, and refuses on an unresolved webhook blocker. Action order:
@@ -32,18 +36,26 @@ func Build(obj model.StuckObject, verdicts []model.Verdict, orphans []model.Reso
 		p.Actions = append(p.Actions, model.Action{Kind: model.ActionCleanOrphan, Target: o, Reason: "owned by dead controller's resource", Reversible: false})
 	}
 
-	// 2. Metadata finalizer clears, then 3. namespace /finalize last.
+	// 2. Metadata finalizer clears, then 3. a namespace's spec finalizers through
+	// /finalize, `kubernetes` (which lets the content go) last. Verdicts list a
+	// name once per list it is in, so each metadata entry is used up once.
 	isNamespace := obj.Ref.GVR.Resource == "namespaces"
-	var finalizeAction *model.Action
+	metadata := slices.Clone(obj.MetadataFinalizers)
+	var finalize, kubernetes []model.Action
 	for _, v := range verdicts {
-		if isNamespace && v.Finalizer == "kubernetes" {
-			finalizeAction = &model.Action{Kind: model.ActionFinalizeNamespace, Target: obj.Ref, Finalizer: v.Finalizer, Reason: "dead aggregated API; content orphaned", Reversible: false}
+		if i := slices.Index(metadata, v.Finalizer); !isNamespace || i >= 0 {
+			if i >= 0 {
+				metadata = slices.Delete(metadata, i, i+1)
+			}
+			p.Actions = append(p.Actions, model.Action{Kind: model.ActionClearFinalizer, Target: obj.Ref, Finalizer: v.Finalizer, Reason: "owner proven dead", Reversible: false})
 			continue
 		}
-		p.Actions = append(p.Actions, model.Action{Kind: model.ActionClearFinalizer, Target: obj.Ref, Finalizer: v.Finalizer, Reason: "owner proven dead", Reversible: false})
+		if v.Finalizer == "kubernetes" {
+			kubernetes = append(kubernetes, model.Action{Kind: model.ActionFinalizeNamespace, Target: obj.Ref, Finalizer: v.Finalizer, Reason: "dead aggregated API; content orphaned", Reversible: false})
+			continue
+		}
+		finalize = append(finalize, model.Action{Kind: model.ActionFinalizeNamespace, Target: obj.Ref, Finalizer: v.Finalizer, Reason: "owner proven dead", Reversible: false})
 	}
-	if finalizeAction != nil {
-		p.Actions = append(p.Actions, *finalizeAction)
-	}
+	p.Actions = append(append(p.Actions, finalize...), kubernetes...)
 	return p
 }

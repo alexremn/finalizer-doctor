@@ -43,7 +43,7 @@ func Execute(ctx context.Context, c cluster.Client, plan model.Plan, reverify Re
 		return res, fmt.Errorf("nothing was changed: %w", err)
 	}
 	for _, a := range plan.Actions {
-		rr, err := attempt(ctx, c, a, reverify, false)
+		rr, err := retried(ctx, c, a, reverify, false)
 		if alreadyGone(a, err) {
 			continue
 		}
@@ -64,7 +64,7 @@ func rehearse(ctx context.Context, c cluster.Client, plan model.Plan, reverify R
 		return nil
 	}
 	for _, a := range plan.Actions {
-		if _, err := attempt(ctx, c, a, reverify, true); err != nil && !alreadyGone(a, err) {
+		if _, err := retried(ctx, c, a, reverify, true); err != nil && !alreadyGone(a, err) {
 			return err
 		}
 	}
@@ -74,6 +74,19 @@ func rehearse(ctx context.Context, c cluster.Client, plan model.Plan, reverify R
 // alreadyGone reports that somebody else finished deleting the orphan.
 func alreadyGone(a model.Action, err error) bool {
 	return a.Kind == model.ActionCleanOrphan && apierrors.IsNotFound(err)
+}
+
+// maxAttempts bounds the retries after a concurrent write (409 Conflict).
+const maxAttempts = 3
+
+// retried tries again, from a fresh diagnosis and read, when somebody else wrote
+// the object between the read and the change.
+func retried(ctx context.Context, c cluster.Client, a model.Action, reverify ReverifyFunc, dryRun bool) (ReverifyResult, error) {
+	rr, err := attempt(ctx, c, a, reverify, dryRun)
+	for i := 1; i < maxAttempts && apierrors.IsConflict(err) && ctx.Err() == nil; i++ {
+		rr, err = attempt(ctx, c, a, reverify, dryRun)
+	}
+	return rr, err
 }
 
 func attempt(ctx context.Context, c cluster.Client, a model.Action, reverify ReverifyFunc, dryRun bool) (ReverifyResult, error) {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/alexremn/finalizer-doctor/internal/cluster"
 	"github.com/alexremn/finalizer-doctor/internal/model"
@@ -47,13 +48,21 @@ func extractConditions(o *unstructured.Unstructured) []model.Condition {
 func Build(ctx context.Context, c cluster.Client, refs []model.ResourceRef, now time.Time) (model.Snapshot, error) {
 	s := model.Snapshot{Now: now, SourceStatus: map[model.Source]model.ReadStatus{}}
 
+	nsLabels := map[string]map[string]string{} // by namespace; nil if unreadable
 	for _, ref := range refs {
 		o, err := c.Get(ctx, ref.GVR, ref.Namespace, ref.Name)
 		if err != nil {
 			s.SourceStatus[model.SourceTargets] = model.ReadUnreadable
 			continue
 		}
-		s.Targets = append(s.Targets, toStuckObject(ref, o))
+		so := toStuckObject(ref, o)
+		if ref.Namespace != "" {
+			if _, seen := nsLabels[ref.Namespace]; !seen {
+				nsLabels[ref.Namespace] = namespaceLabels(ctx, c, ref.Namespace)
+			}
+			so.NamespaceLabels = nsLabels[ref.Namespace]
+		}
+		s.Targets = append(s.Targets, so)
 	}
 	if _, ok := s.SourceStatus[model.SourceTargets]; !ok {
 		s.SourceStatus[model.SourceTargets] = model.ReadOK
@@ -69,6 +78,19 @@ func Build(ctx context.Context, c cluster.Client, refs []model.ResourceRef, now 
 		return c.EndpointSlices(ctx, "", "")
 	})
 	return s, nil
+}
+
+// namespaceLabels returns the namespace's labels, empty if it has none and nil
+// if it cannot be read.
+func namespaceLabels(ctx context.Context, c cluster.Client, name string) map[string]string {
+	ns, err := c.Get(ctx, schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}, "", name)
+	if err != nil {
+		return nil
+	}
+	if l := ns.GetLabels(); l != nil {
+		return l
+	}
+	return map[string]string{}
 }
 
 func readSource(ctx context.Context, s *model.Snapshot, src model.Source, fn func(context.Context) ([]unstructured.Unstructured, error)) []unstructured.Unstructured {
@@ -96,6 +118,7 @@ func toStuckObject(ref model.ResourceRef, o *unstructured.Unstructured) model.St
 		SpecFinalizers:     extractStringSlice(o.Object, "spec", "finalizers"),
 		OwnerRefs:          ownerRefsOf(o),
 		ResourceVersion:    o.GetResourceVersion(),
+		Labels:             o.GetLabels(),
 	}
 	if dt := o.GetDeletionTimestamp(); dt != nil {
 		t := dt.Time

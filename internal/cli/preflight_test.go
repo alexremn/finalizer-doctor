@@ -24,9 +24,8 @@ func TestRunPreflightDeniedReadRefuses(t *testing.T) {
 }
 
 func TestRunPreflightDeniedMutateRefuses(t *testing.T) {
-	f := &clustertest.Fake{Allowed: map[string]bool{
-		clustertest.AllowKey("get", "widgets", ""): true, // can read, cannot patch
-	}}
+	f := deadCRFake()
+	f.Allowed = map[string]bool{clustertest.AllowKey("get", "widgets", ""): true} // can read, cannot patch
 	_, code, err := Run(context.Background(), f, Options{Target: "widgets.example.com/w1", Namespace: "team-a", Apply: true, Confirm: "x"})
 	assert.Equal(t, 1, code)
 	require.Error(t, err)

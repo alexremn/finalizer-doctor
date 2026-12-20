@@ -115,6 +115,27 @@ func TestIntegrationFinalizeNamespace(t *testing.T) {
 	assert.True(t, apierrors.IsNotFound(err))
 }
 
+func TestIntegrationFinalizeNamespaceRemovesOneSpecFinalizer(t *testing.T) {
+	cfg := startEnv(t)
+	c, err := NewFromConfig(cfg)
+	require.NoError(t, err)
+	cs, err := kubernetes.NewForConfig(cfg)
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "two-specs"}, Spec: corev1.NamespaceSpec{Finalizers: []corev1.FinalizerName{"kubernetes", "example.com/cleanup"}}}
+	_, err = cs.CoreV1().Namespaces().Create(ctx, ns, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, cs.CoreV1().Namespaces().Delete(ctx, "two-specs", metav1.DeleteOptions{}))
+	got, err := cs.CoreV1().Namespaces().Get(ctx, "two-specs", metav1.GetOptions{})
+	require.NoError(t, err)
+
+	require.NoError(t, c.FinalizeNamespace(ctx, "two-specs", []string{"kubernetes"}, got.ResourceVersion, false))
+	after, err := cs.CoreV1().Namespaces().Get(ctx, "two-specs", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, []corev1.FinalizerName{"kubernetes"}, after.Spec.Finalizers)
+}
+
 func TestIntegrationServerPreferredResourcesHonorsContext(t *testing.T) {
 	c, err := NewFromConfig(startEnv(t))
 	require.NoError(t, err)
