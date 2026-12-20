@@ -7,6 +7,7 @@ import "github.com/alexremn/finalizer-doctor/internal/model"
 var livenessSources = map[model.Source]bool{
 	model.SourceEndpointSlices: true,
 	model.SourceServices:       true,
+	model.SourceWorkloads:      true,
 }
 
 func isLivenessSource(s model.Source) bool { return livenessSources[s] }

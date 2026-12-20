@@ -11,7 +11,6 @@ import (
 	"golang.org/x/term"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
-	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/alexremn/finalizer-doctor/internal/cluster"
 	"github.com/alexremn/finalizer-doctor/internal/render"
@@ -33,7 +32,7 @@ func Execute() int {
 func newRootCmd(code *int) *cobra.Command {
 	o := Options{}
 	var kubeconfig, kcontext, as string
-	var asGroups []string
+	var asGroups, owners []string
 	var timeout time.Duration
 
 	cmd := &cobra.Command{
@@ -51,6 +50,11 @@ func newRootCmd(code *int) *cobra.Command {
 				o.Target = args[0]
 			}
 			if err := validate(o); err != nil {
+				*code = 1
+				return err
+			}
+			var err error
+			if o.Owners, err = parseOwners(owners, o.All); err != nil {
 				*code = 1
 				return err
 			}
@@ -100,9 +104,27 @@ func newRootCmd(code *int) *cobra.Command {
 	f.StringSliceVar(&asGroups, "as-group", nil, "group to impersonate; repeat for several")
 	f.DurationVar(&timeout, "timeout", 30*time.Second, "per-API-call timeout")
 	f.StringVar(&o.AuditFile, "audit-file", "", "also append the audit record to this file")
+	f.StringArrayVar(&owners, "owner", nil, "finalizer=namespace/name: the Deployment, StatefulSet or DaemonSet that ran the controller of a finalizer this tool cannot attribute, e.g. after an operator was uninstalled; repeatable")
 
 	cmd.AddCommand(newVersionCmd())
 	return cmd
+}
+
+// parseOwners turns --owner finalizer=namespace/name values into a map.
+func parseOwners(values []string, all bool) (map[string]string, error) {
+	if len(values) > 0 && all {
+		return nil, &InvalidInvocation{Msg: "--owner names the controller for one target; it cannot be combined with --all"}
+	}
+	owners := map[string]string{}
+	for _, v := range values {
+		fin, workload, ok := strings.Cut(v, "=")
+		ns, name, _ := strings.Cut(workload, "/")
+		if !ok || fin == "" || ns == "" || name == "" || strings.Contains(name, "/") {
+			return nil, &InvalidInvocation{Msg: fmt.Sprintf("invalid --owner %q: want finalizer=namespace/name", v)}
+		}
+		owners[fin] = workload
+	}
+	return owners, nil
 }
 
 // validate rejects bad flag combinations and values before any kubeconfig or
@@ -130,7 +152,7 @@ func restConfig(kubeconfig, kcontext string, timeout time.Duration, as string, a
 	if kubeconfig != "" {
 		rules.ExplicitPath = kubeconfig
 	}
-	overrides := &clientcmd.ConfigOverrides{AuthInfo: clientcmdapi.AuthInfo{Impersonate: as, ImpersonateGroups: asGroups}}
+	overrides := &clientcmd.ConfigOverrides{}
 	if kcontext != "" {
 		overrides.CurrentContext = kcontext
 	}
@@ -138,6 +160,14 @@ func restConfig(kubeconfig, kcontext string, timeout time.Duration, as string, a
 	cfg, err := loader.ClientConfig()
 	if err != nil {
 		return nil, "", fmt.Errorf("kube config: %w", err)
+	}
+	if len(asGroups) > 0 && as == "" {
+		return nil, "", &InvalidInvocation{Msg: "--as-group needs --as"}
+	}
+	// Set on the result, not as an override: the in-cluster fallback ignores
+	// overrides, and the run would silently keep the pod's own rights.
+	if as != "" {
+		cfg.Impersonate = rest.ImpersonationConfig{UserName: as, Groups: asGroups}
 	}
 	if timeout > 0 {
 		cfg.Timeout = timeout // per-request timeout at the HTTP client level

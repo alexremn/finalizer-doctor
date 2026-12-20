@@ -15,6 +15,7 @@ import (
 // Target is one stuck object as the dry-run reports it.
 type Target struct {
 	Arg       string     // the object as command-line arguments, e.g. "ns/demo"
+	ApplyArgs string     // further arguments apply needs, e.g. " --owner ..."
 	DeletedAt *time.Time // when its deletion started
 	State     model.State
 	Verdicts  []model.Verdict
@@ -30,7 +31,7 @@ func (t Target) ApplyCommand() string {
 	if t.Confirm == "" {
 		return ""
 	}
-	return "kubectl finalizer-doctor " + t.Arg + " --apply --confirm=" + t.Confirm
+	return "kubectl finalizer-doctor " + t.Arg + t.ApplyArgs + " --apply --confirm=" + t.Confirm
 }
 
 // Human renders the explain block (verdict-engine.md §10) for every target.

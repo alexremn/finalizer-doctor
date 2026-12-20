@@ -156,6 +156,10 @@ current-context: x
 	require.NoError(t, err)
 	assert.Equal(t, "jane", cfg.Impersonate.UserName)
 	assert.Equal(t, []string{"ops", "sre"}, cfg.Impersonate.Groups)
+
+	_, _, err = restConfig(path, "", time.Second, "", []string{"ops"})
+	var inv *InvalidInvocation
+	assert.ErrorAs(t, err, &inv, "--as-group without --as")
 }
 
 func TestShortFlagsAndCompletion(t *testing.T) {

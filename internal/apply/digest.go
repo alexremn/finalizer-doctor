@@ -11,12 +11,12 @@ import (
 )
 
 // Digest binds the confirmation token to the proof: target + sorted
-// (finalizer:state) pairs + observed resourceVersion (safety-model.md §3) + the
+// (finalizer:state:attribution) triples + observed resourceVersion (safety-model.md §3) + the
 // orphans that would be deleted.
 func Digest(ref model.ResourceRef, verdicts []model.Verdict, resourceVersion string, orphans []model.ResourceRef) string {
 	pairs := make([]string, 0, len(verdicts))
 	for _, v := range verdicts {
-		pairs = append(pairs, v.Finalizer+":"+string(v.State))
+		pairs = append(pairs, v.Finalizer+":"+string(v.State)+":"+v.Owner.MatchReason)
 	}
 	sort.Strings(pairs)
 	deletes := make([]string, 0, len(orphans))

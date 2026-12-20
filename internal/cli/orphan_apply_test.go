@@ -63,7 +63,7 @@ func TestRunApplyDeletesOrphanThenClears(t *testing.T) {
 		}
 	}
 
-	digest := apply.Digest(widgetRef(), []model.Verdict{{Finalizer: "example.com/cleanup", State: model.StateDead}}, "9",
+	digest := apply.Digest(widgetRef(), []model.Verdict{{Finalizer: "example.com/cleanup", State: model.StateDead, Owner: model.OwnerCandidate{MatchReason: "APIService group example.com"}}}, "9",
 		[]model.ResourceRef{{GVR: cmGVR, Namespace: "team-a", Name: "child"}})
 	out, code, err := Run(context.Background(), f, Options{Target: "widgets.example.com/w1", Namespace: "team-a", Apply: true, Confirm: digest})
 

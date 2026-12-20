@@ -11,5 +11,6 @@ const (
 	SourceWebhooks       Source = "webhooks"
 	SourceEndpointSlices Source = "endpointslices"
 	SourceServices       Source = "services"
+	SourceWorkloads      Source = "workloads" // the Deployments, StatefulSets and DaemonSets --owner names
 	SourceDiscovery      Source = "discovery"
 )
