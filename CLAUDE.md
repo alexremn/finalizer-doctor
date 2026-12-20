@@ -57,8 +57,9 @@ discover -> snapshot.Build -> mapping.Map -> probe.For -> verdict -> webhook.Blo
 - The dry-run, the digest and apply all use the plan built by `planClear` in `internal/cli/run.go`; apply must never do something the dry-run did not show.
 - The `--confirm` digest covers the target, every finalizer with its state, the `resourceVersion` and the orphans to delete. When given, it decides alone, also in a terminal. Changing what goes into `apply.Digest` invalidates printed confirmations.
 - `apply.Execute` re-runs the whole diagnosis before each action and pins the `resourceVersion` it has just read. An orphan deletion is gated on the parent's verdict but pinned to the orphan's own `resourceVersion`. Only objects whose every owner UID is the target count as orphans.
-- A plan with several actions is first rehearsed with a server-side dry run, so it cannot stop halfway on an admission rule.
-- Order: delete orphans, clear metadata finalizers, then the namespace `/finalize` call last. Only the named finalizer is removed; others are kept.
+- Before the gate, `mayPerform` checks the permission for every action (SelfSubjectAccessReview). A plan with several actions is then rehearsed with a server-side dry run, so it cannot stop halfway on an admission rule. A 409 Conflict is retried from a fresh diagnosis, at most three attempts.
+- `webhook.Blocks` is asked per action: a metadata clear is an UPDATE of the object, a namespace spec clear an UPDATE of its `finalize` subresource. It matches rules, scope and selectors as the API server does; labels it could not read select.
+- Order: delete orphans, clear metadata finalizers, then a namespace's spec finalizers through `/finalize`, `kubernetes` last. Only the named finalizer is removed; others are kept.
 
 ### Contracts to keep
 
