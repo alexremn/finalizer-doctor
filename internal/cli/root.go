@@ -11,8 +11,10 @@ import (
 	"golang.org/x/term"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/alexremn/finalizer-doctor/internal/cluster"
+	"github.com/alexremn/finalizer-doctor/internal/render"
 )
 
 // Execute builds the root command, runs it, and returns the process exit code.
@@ -30,7 +32,8 @@ func Execute() int {
 
 func newRootCmd(code *int) *cobra.Command {
 	o := Options{}
-	var kubeconfig, kcontext string
+	var kubeconfig, kcontext, as string
+	var asGroups []string
 	var timeout time.Duration
 
 	cmd := &cobra.Command{
@@ -51,7 +54,12 @@ func newRootCmd(code *int) *cobra.Command {
 				*code = 1
 				return err
 			}
-			client, ns, err := buildClient(kubeconfig, kcontext, timeout)
+			cfg, ns, err := restConfig(kubeconfig, kcontext, timeout, as, asGroups)
+			if err != nil {
+				*code = 1
+				return err
+			}
+			client, err := cluster.NewFromConfig(cfg)
 			if err != nil {
 				*code = 1
 				return err
@@ -71,7 +79,7 @@ func newRootCmd(code *int) *cobra.Command {
 
 			out, c, err := Run(cmd.Context(), client, o)
 			*code = c
-			_, _ = fmt.Fprint(cmd.OutOrStdout(), out)
+			_, _ = fmt.Fprint(cmd.OutOrStdout(), render.Printable(out))
 			return err
 		},
 	}
@@ -82,11 +90,14 @@ func newRootCmd(code *int) *cobra.Command {
 	f.StringVar(&o.Confirm, "confirm", "", "proof-bound digest from the dry-run (required without a terminal)")
 	f.StringVar(&o.Verdict, "verdict", "strict", "verdict strategy (strict is the only one)")
 	_ = f.MarkDeprecated("verdict", "strict is the only verdict strategy; drop the flag")
-	f.StringVar(&o.Output, "output", "human", "output format: human|json")
+	f.StringVarP(&o.Output, "output", "o", "human", "output format: human|json")
+	_ = cmd.RegisterFlagCompletionFunc("output", cobra.FixedCompletions([]string{"human", "json"}, cobra.ShellCompDirectiveNoFileComp))
 	f.StringVarP(&o.Namespace, "namespace", "n", "", "namespace for namespaced targets (default: the context's)")
 	f.DurationVar(&o.MinAge, "min-age", 5*time.Minute, "with --all, skip objects that started deleting less than this long ago")
 	f.StringVar(&kubeconfig, "kubeconfig", "", "path to the kubeconfig file")
 	f.StringVar(&kcontext, "context", "", "kube context to use")
+	f.StringVar(&as, "as", "", "user to impersonate")
+	f.StringSliceVar(&asGroups, "as-group", nil, "group to impersonate; repeat for several")
 	f.DurationVar(&timeout, "timeout", 30*time.Second, "per-API-call timeout")
 	f.StringVar(&o.AuditFile, "audit-file", "", "also append the audit record to this file")
 
@@ -112,12 +123,14 @@ func validate(o Options) error {
 	return nil
 }
 
-func buildClient(kubeconfig, kcontext string, timeout time.Duration) (cluster.Client, string, error) {
+// restConfig loads the kubeconfig like kubectl, and returns the client config and
+// the context's namespace ("default" if it sets none).
+func restConfig(kubeconfig, kcontext string, timeout time.Duration, as string, asGroups []string) (*rest.Config, string, error) {
 	rules := clientcmd.NewDefaultClientConfigLoadingRules()
 	if kubeconfig != "" {
 		rules.ExplicitPath = kubeconfig
 	}
-	overrides := &clientcmd.ConfigOverrides{}
+	overrides := &clientcmd.ConfigOverrides{AuthInfo: clientcmdapi.AuthInfo{Impersonate: as, ImpersonateGroups: asGroups}}
 	if kcontext != "" {
 		overrides.CurrentContext = kcontext
 	}
@@ -136,8 +149,7 @@ func buildClient(kubeconfig, kcontext string, timeout time.Duration) (cluster.Cl
 	if err != nil {
 		return nil, "", fmt.Errorf("kube config: %w", err)
 	}
-	c, err := cluster.NewFromConfig(cfg)
-	return c, ns, err
+	return cfg, ns, nil
 }
 
 // isTTY asks the terminal driver: a ModeCharDevice check also matches /dev/null.

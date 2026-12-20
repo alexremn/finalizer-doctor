@@ -26,6 +26,14 @@ archives:
   - id: default
     ids: [finalizer_doctor, fid]
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    # The defaults (LICENSE, README) plus the kubectl completion helpers.
+    files:
+      - LICENSE*
+      - README*
+      - src: completion/*
+        strip_parent: true
+        info:
+          mode: 0755
 checksum:
   name_template: "checksums.txt"
 sboms:
@@ -75,6 +83,8 @@ homebrew_casks:
     binaries:
       - kubectl-finalizer_doctor
       - kubectl-fid
+      - kubectl_complete-finalizer_doctor
+      - kubectl_complete-fid
     commit_author:
       name: goreleaser-bot
       email: goreleaser@users.noreply.github.com

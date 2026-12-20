@@ -87,6 +87,26 @@ kubectl finalizer-doctor --all
 kubectl finalizer-doctor ns/my-namespace --apply --confirm=<digest>
 ```
 
+`--context`, `--kubeconfig`, `--as` and `--as-group` work as in kubectl.
+
+A stuck namespace lists the stuck objects inside it: it cannot finish deleting
+before they do, so diagnose those first. Built-in finalizers (PVC and PV
+protection, foreground deletion, load-balancer cleanup and others) are never
+cleared; the output says what each one waits for. After `--apply`, the object
+is read again and the output says whether it is gone.
+
+### Shell completion
+
+kubectl 1.26 and later completes plugin commands through a
+`kubectl_complete-<plugin>` program on your `PATH`. Homebrew installs both, and
+the release archives contain them. With krew, put this in a file named
+`kubectl_complete-finalizer_doctor` on your `PATH` and make it executable:
+
+```sh
+#!/bin/sh
+exec kubectl-finalizer_doctor __complete "$@"
+```
+
 `--apply` cannot be combined with `--all` or `--output json`.
 
 The output names each stuck object and how long it has been deleting. With
