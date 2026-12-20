@@ -52,6 +52,7 @@ func TestRootRejectsInvalidFlagsBeforeLoadingKubeconfig(t *testing.T) {
 		{"ns/x", "--owner", "example.com/x"},
 		{"ns/x", "--owner", "example.com/x=nameonly"},
 		{"--all", "--owner", "example.com/x=ops/c"},
+		{"ns/x", "--owner", "example.com/x=ops/a", "--owner", "example.com/x=ops/b"},
 	} {
 		var code int
 		root := newRootCmd(&code)
@@ -69,7 +70,7 @@ func TestResolveGVRViaDiscovery(t *testing.T) {
 		GroupVersion: "example.com/v1",
 		APIResources: []metav1.APIResource{{Name: "widgets", SingularName: "widget", Kind: "Widget"}},
 	}}}
-	ref, err := resolveGVR(context.Background(), f, discover.Target{Group: "example.com", Resource: "widget", Namespace: "team-a", Name: "w1"})
+	ref, err := resolveGVR(context.Background(), f, discover.Target{Group: "example.com", Resource: "widget", Namespace: "team-a", Name: "w1"}, "")
 	require.NoError(t, err)
 	assert.Equal(t, schema.GroupVersionResource{Group: "example.com", Version: "v1", Resource: "widgets"}, ref.GVR)
 	assert.Equal(t, "w1", ref.Name)

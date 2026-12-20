@@ -107,7 +107,8 @@ kubectl finalizer-doctor certificates.cert-manager.io/web -n team-a \
 ```
 
 The finalizer is then `DEAD` only if no Deployment, StatefulSet or DaemonSet by
-that name exists in that namespace, and `SLOW` if one does. This rests on your
+that name exists in that namespace, and `SLOW` if one does. If the namespace
+itself does not exist, it stays `UNKNOWN`: that is more likely a typo. This rests on your
 claim: name the wrong workload and a live controller's finalizer can be cleared.
 `--owner` applies only to finalizers the tool cannot attribute itself, and the
 `--confirm` digest binds the claim.
@@ -130,7 +131,8 @@ The output names each stuck object and how long it has been deleting. With
 `--output json` it is one entry per object under `targets`, with the object
 (`target`), `deletionTimestamp`, the combined `state`, the `verdicts` and the
 `plan`, and, when it can be cleared, the `confirm` digest and the full
-`applyCommand`.
+`applyCommand`, which repeats `--context`, `--kubeconfig`, `--as` and `--owner`.
+With `--all`, `unlisted` names the resources that could not be listed.
 
 ### Exit codes
 

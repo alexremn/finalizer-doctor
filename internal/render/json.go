@@ -8,7 +8,7 @@ import (
 )
 
 // JSON renders machine-readable output for CI/scripting: one entry per target.
-func JSON(targets []Target) string {
+func JSON(targets []Target, unlisted []string) string {
 	type outVerdict struct {
 		Finalizer   string           `json:"finalizer"`
 		Owner       string           `json:"owner"`
@@ -30,8 +30,9 @@ func JSON(targets []Target) string {
 		StuckInside       []string     `json:"stuckInside,omitempty"`
 	}
 	doc := struct {
-		Targets []outTarget `json:"targets"`
-	}{Targets: []outTarget{}}
+		Targets  []outTarget `json:"targets"`
+		Unlisted []string    `json:"unlisted,omitempty"` // --all: resources that could not be listed
+	}{Targets: []outTarget{}, Unlisted: unlisted}
 	for _, t := range targets {
 		ot := outTarget{
 			Target: t.Arg, DeletionTimestamp: t.DeletedAt, State: string(t.State), Plan: t.Plan,

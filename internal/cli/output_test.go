@@ -181,7 +181,41 @@ func TestClusterScopedTargetIgnoresTheNamespace(t *testing.T) {
 		GroupVersion: "v1",
 		APIResources: []metav1.APIResource{{Name: "persistentvolumes", ShortNames: []string{"pv"}, Kind: "PersistentVolume"}},
 	}}}
-	ref, err := resolveGVR(context.Background(), f, discover.Target{Resource: "pv", Namespace: "team-a", Name: "pv1"})
+	ref, err := resolveGVR(context.Background(), f, discover.Target{Resource: "pv", Namespace: "team-a", Name: "pv1"}, "")
 	require.NoError(t, err)
 	assert.Empty(t, ref.Namespace)
+}
+
+// When discovery does not list the resource (its API server is down), its scope
+// is unknown: only an explicit -n may put it in a namespace.
+func TestContextNamespaceIsNotGuessedOntoAnUndiscoveredResource(t *testing.T) {
+	ref, err := resolveGVR(context.Background(), &clustertest.Fake{}, discover.Target{Group: "example.com", Resource: "clusterwidgets", Name: "x"}, "team-x")
+	require.NoError(t, err)
+	assert.Empty(t, ref.Namespace)
+
+	f := &clustertest.Fake{Preferred: []*metav1.APIResourceList{{GroupVersion: "example.com/v1", APIResources: []metav1.APIResource{{Name: "widgets", Namespaced: true}}}}}
+	ref, err = resolveGVR(context.Background(), f, discover.Target{Group: "example.com", Resource: "widgets", Name: "x"}, "team-x")
+	require.NoError(t, err)
+	assert.Equal(t, "team-x", ref.Namespace, "a namespaced kind gets the context's namespace")
+}
+
+func TestIncompleteScanInJSONSaysWhatWasNotListed(t *testing.T) {
+	f := scanned()
+	f.Errs = map[string]error{"List " + clustertest.ListKey(secretsGVR, ""): assert.AnError}
+	out, code := run(t, f, Options{All: true, Output: "json", Now: now})
+	assert.Equal(t, 1, code)
+	var doc struct {
+		Targets  []any    `json:"targets"`
+		Unlisted []string `json:"unlisted"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &doc), out)
+	assert.Empty(t, doc.Targets)
+	assert.Equal(t, []string{"secrets"}, doc.Unlisted)
+}
+
+func TestNamespaceWhoseContentsCannotBeListedSaysSo(t *testing.T) {
+	f := &clustertest.Fake{GetFn: getOnly(stuckNamespace()), Errs: map[string]error{"ServerPreferredResources": assert.AnError}}
+	var warn bytes.Buffer
+	_, _ = run(t, f, Options{Target: "ns/demo", Now: now, Warn: &warn})
+	assert.Contains(t, warn.String(), "could not list the objects in namespace demo")
 }
