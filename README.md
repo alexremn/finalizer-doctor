@@ -88,13 +88,6 @@ kubectl finalizer-doctor ns/my-namespace --apply --confirm=<digest>
 
 `--apply` cannot be combined with `--all`.
 
-### Verdict modes
-
-- `--verdict strict` (default): DEAD only on hard proof, with vetoes for live or
-  unreadable signals. Time alone never yields DEAD.
-- `--verdict score`: a transparent confidence readout that still requires a hard
-  signal and passes the same vetoes — at least as safe as strict.
-
 ### Exit codes
 
 | Code | Meaning |

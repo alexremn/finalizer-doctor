@@ -32,22 +32,22 @@ func NamespaceKubernetes(obj model.StuckObject, snap model.Snapshot) model.Verdi
 		!conditionTrue(obj.NamespaceConditions, "NamespaceDeletionGroupVersionParsingFailure") {
 		// Not the classic dead-API signature; this special case can't prove it.
 		ev = append(ev, model.Evidence{Signal: "namespace condition", Source: model.SourceTargets, Observed: "no discovery/parsing failure; stuck for another reason", Class: model.ClassNeutral})
-		return finalize(owner, ev, model.StateUnknown, nil)
+		return finalize(owner, ev, model.StateUnknown)
 	}
-	ev = append(ev, model.Evidence{Signal: "namespace condition", Source: model.SourceTargets, Observed: "discovery/group-version failure present", Class: model.ClassDeadHard, Weight: 35})
+	ev = append(ev, model.Evidence{Signal: "namespace condition", Source: model.SourceTargets, Observed: "discovery/group-version failure present", Class: model.ClassDeadHard})
 
 	// Either of these means the namespace will re-stick or content removal is
 	// failing — clearing `kubernetes` would orphan live content. Refuse.
 	for _, c := range []string{"NamespaceFinalizersRemaining", "NamespaceDeletionContentFailure"} {
 		if conditionTrue(obj.NamespaceConditions, c) {
 			ev = append(ev, model.Evidence{Signal: "namespace condition", Source: model.SourceTargets, Observed: c + "=True (downstream still holding the namespace)", Class: model.ClassLive})
-			return finalize(owner, ev, model.StateSlow, nil)
+			return finalize(owner, ev, model.StateSlow)
 		}
 	}
 
 	if !snap.Readable(model.SourceAPIServices) || !snap.Readable(model.SourceCRDs) {
 		ev = append(ev, model.Evidence{Signal: "evidence sources", Source: model.SourceAPIServices, Observed: "could not read APIServices/CRDs", Class: model.ClassUnreadable})
-		return finalize(owner, ev, model.StateUnknown, nil)
+		return finalize(owner, ev, model.StateUnknown)
 	}
 
 	// Discovery may be failing for any of them, so each one must be proven gone.
@@ -64,11 +64,11 @@ func NamespaceKubernetes(obj model.StuckObject, snap model.Snapshot) model.Verdi
 	}
 	if len(apis) == 0 {
 		ev = append(ev, model.Evidence{Signal: "APIService availability", Source: model.SourceAPIServices, Observed: "no unavailable aggregated APIService found", Class: model.ClassNeutral})
-		return finalize(owner, ev, model.StateSlow, nil)
+		return finalize(owner, ev, model.StateSlow)
 	}
 	ev = append(ev, apis...)
 	decide := func(state model.State) model.Verdict {
-		v := finalize(owner, ev, state, nil)
+		v := finalize(owner, ev, state)
 		list := strings.Join(names, " ")
 		v.Advice = "bring " + list + " back or, if it is no longer needed, run `kubectl delete apiservice " + list + "`; the namespace may then finish deleting by itself"
 		return v

@@ -48,8 +48,8 @@ discover -> snapshot.Build -> mapping.Map -> probe.For -> verdict -> webhook.Blo
 ### How a verdict is reached
 
 - Per finalizer: `DEAD`, `SLOW` or `UNKNOWN`. The target is clearable only if all its finalizers are `DEAD` (metadata and spec together for a namespace).
-- `verdict.Strict` and `verdict.Score` apply the same vetoes first: unknown owner, unreadable liveness source, live signal. Score mode then also needs `ScoreThreshold`.
-- The namespace `kubernetes` spec finalizer skips mapping, probing and the strategy: `verdict.NamespaceKubernetes` blames the unavailable aggregated APIServices instead, in both modes, and every one of them must be proven gone.
+- `verdict.Strict` applies the vetoes first: unknown owner, unreadable liveness source, live signal. Only then does hard evidence give `DEAD`. (Score mode was removed in v0.2.0; `--verdict` is deprecated and accepts only `strict`.)
+- The namespace `kubernetes` spec finalizer skips mapping, probing and the strategy: `verdict.NamespaceKubernetes` blames the unavailable aggregated APIServices instead, and every one of them must be proven gone.
 - The only dead signal today is an aggregated APIService with `Available=False` whose backing Service does not exist (`probe.UnavailableAPIService`). Unavailable with an existing Service is `SLOW`: the server may come back with its stored data. A finalizer whose domain only ends in the group's name is not attributed to it. Local APIServices are never inferred dead, built-in finalizers are always treated as live, and CRD-owned finalizers get no evidence and stay `UNKNOWN`. These gaps are deliberate.
 
 ### Apply invariants

@@ -52,8 +52,8 @@ func TestStrictLiveDowngradesToSlow(t *testing.T) {
 	assert.Equal(t, model.StateSlow, v.State)
 }
 
-func TestStrictSoftOnlyIsUnknown(t *testing.T) {
-	ev := []model.Evidence{{Class: model.ClassDeadSoft, Source: model.SourceServices}}
+func TestStrictNeutralOnlyIsUnknown(t *testing.T) {
+	ev := []model.Evidence{{Class: model.ClassNeutral, Source: model.SourceServices}}
 	v := Strict{}.Verdict(owner(), ev)
-	assert.Equal(t, model.StateUnknown, v.State, "time/soft alone never DEAD")
+	assert.Equal(t, model.StateUnknown, v.State, "no hard signal, no DEAD")
 }
