@@ -16,7 +16,8 @@ const serviceNameLabel = "kubernetes.io/service-name"
 // Blocks reports whether a failurePolicy=Fail webhook with a dead backing service
 // would intercept an UPDATE/PATCH to ref, and a human-readable reason. It is
 // conservative against false refusals: if a backing service's readiness cannot be
-// determined, it does not treat the webhook as a blocker.
+// determined, it does not treat the webhook as a blocker (apply.Execute still asks
+// the API server before it changes anything).
 func Blocks(snap model.Snapshot, ref model.ResourceRef) (bool, string) {
 	configs := make([]unstructured.Unstructured, 0, len(snap.RawValidating)+len(snap.RawMutating))
 	configs = append(configs, snap.RawValidating...)
@@ -39,8 +40,11 @@ func Blocks(snap model.Snapshot, ref model.ResourceRef) (bool, string) {
 			if !ok {
 				continue // URL-backed webhook: backing readiness not assessable here
 			}
+			whName, _, _ := unstructured.NestedString(m, "name")
+			if snap.Readable(model.SourceServices) && !snap.HasService(ns, name) {
+				return true, fmt.Sprintf("webhook %q (failurePolicy=Fail) would reject the request: its service %s/%s does not exist", whName, ns, name)
+			}
 			if serviceDeadByEndpoints(snap, ns, name) {
-				whName, _, _ := unstructured.NestedString(m, "name")
 				return true, fmt.Sprintf("webhook %q (failurePolicy=Fail) backed by dead service %s/%s would reject the request", whName, ns, name)
 			}
 		}

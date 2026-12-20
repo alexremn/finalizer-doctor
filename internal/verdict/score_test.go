@@ -10,7 +10,7 @@ import (
 )
 
 func TestScoreSoftAloneNeverDead(t *testing.T) {
-	ev := []model.Evidence{{Class: model.ClassDeadSoft, Weight: 15, Source: model.SourcePods}}
+	ev := []model.Evidence{{Class: model.ClassDeadSoft, Weight: 15, Source: model.SourceServices}}
 	v := Score{}.Verdict(owner(), ev)
 	assert.NotEqual(t, model.StateDead, v.State, "no hard signal -> never DEAD")
 }
@@ -37,7 +37,7 @@ func TestScoreLiveVetoes(t *testing.T) {
 	ev := []model.Evidence{
 		{Class: model.ClassDeadHard, Weight: 40, Source: model.SourceAPIServices},
 		{Class: model.ClassDeadHard, Weight: 35, Source: model.SourceCRDs},
-		{Class: model.ClassLive, Source: model.SourceWorkloads},
+		{Class: model.ClassLive, Source: model.SourceServices},
 	}
 	v := Score{}.Verdict(owner(), ev)
 	assert.Equal(t, model.StateSlow, v.State)
@@ -47,7 +47,7 @@ func TestScoreUnreadableLivenessVetoes(t *testing.T) {
 	ev := []model.Evidence{
 		{Class: model.ClassDeadHard, Weight: 40, Source: model.SourceAPIServices},
 		{Class: model.ClassDeadHard, Weight: 35, Source: model.SourceCRDs},
-		{Class: model.ClassUnreadable, Source: model.SourceWorkloads},
+		{Class: model.ClassUnreadable, Source: model.SourceServices},
 	}
 	v := Score{}.Verdict(owner(), ev)
 	assert.Equal(t, model.StateUnknown, v.State)

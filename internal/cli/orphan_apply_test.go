@@ -21,6 +21,7 @@ func widgetCR() unstructured.Unstructured {
 	}}
 	cr.SetAPIVersion("example.com/v1")
 	cr.SetKind("Widget")
+	cr.SetUID("w1-uid")
 	cr.SetFinalizers([]string{"example.com/cleanup"})
 	cr.SetDeletionTimestamp(asMetaTime())
 	return cr
@@ -32,7 +33,7 @@ func childConfigMap() unstructured.Unstructured {
 	}}
 	cm.SetAPIVersion("v1")
 	cm.SetKind("ConfigMap")
-	cm.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "example.com/v1", Kind: "Widget", Name: "w1"}})
+	cm.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "example.com/v1", Kind: "Widget", Name: "w1", UID: "w1-uid"}})
 	return cm
 }
 
@@ -62,7 +63,8 @@ func TestRunApplyDeletesOrphanThenClears(t *testing.T) {
 		}
 	}
 
-	digest := apply.Digest(widgetRef(), []model.Verdict{{Finalizer: "example.com/cleanup", State: model.StateDead}}, "9")
+	digest := apply.Digest(widgetRef(), []model.Verdict{{Finalizer: "example.com/cleanup", State: model.StateDead}}, "9",
+		[]model.ResourceRef{{GVR: cmGVR, Namespace: "team-a", Name: "child"}})
 	out, code, err := Run(context.Background(), f, Options{Target: "widgets.example.com/w1", Namespace: "team-a", Apply: true, Confirm: digest})
 
 	require.NoError(t, err)

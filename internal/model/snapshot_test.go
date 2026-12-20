@@ -11,11 +11,11 @@ func TestSnapshotSourceReadable(t *testing.T) {
 	s := Snapshot{
 		Now: time.Unix(1000, 0),
 		SourceStatus: map[Source]ReadStatus{
-			SourceWorkloads:      ReadOK,
+			SourceServices:       ReadOK,
 			SourceEndpointSlices: ReadUnreadable,
 		},
 	}
-	assert.True(t, s.Readable(SourceWorkloads))
+	assert.True(t, s.Readable(SourceServices))
 	assert.False(t, s.Readable(SourceEndpointSlices))
 	// Unknown source defaults to not-readable (conservative).
 	assert.False(t, s.Readable(SourceAPIServices))

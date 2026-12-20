@@ -24,11 +24,10 @@ var (
 	gvrCRDs        = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
 	gvrValidating  = schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingwebhookconfigurations"}
 	gvrMutating    = schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "mutatingwebhookconfigurations"}
-	gvrDeployments = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
 	gvrStatefulSet = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "statefulsets"}
 	gvrDaemonSet   = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "daemonsets"}
-	gvrPods        = schema.GroupVersionResource{Group: "", Version: "v1", Resource: "pods"}
 	gvrEndpointSli = schema.GroupVersionResource{Group: "discovery.k8s.io", Version: "v1", Resource: "endpointslices"}
+	gvrServices    = schema.GroupVersionResource{Group: "", Version: "v1", Resource: "services"}
 )
 
 type clientGo struct {
@@ -93,20 +92,17 @@ func (c *clientGo) ValidatingWebhooks(ctx context.Context) ([]unstructured.Unstr
 func (c *clientGo) MutatingWebhooks(ctx context.Context) ([]unstructured.Unstructured, error) {
 	return c.listItems(ctx, gvrMutating, "")
 }
-func (c *clientGo) Deployments(ctx context.Context, ns string) ([]unstructured.Unstructured, error) {
-	return c.listItems(ctx, gvrDeployments, ns)
-}
 func (c *clientGo) StatefulSets(ctx context.Context, ns string) ([]unstructured.Unstructured, error) {
 	return c.listItems(ctx, gvrStatefulSet, ns)
 }
 func (c *clientGo) DaemonSets(ctx context.Context, ns string) ([]unstructured.Unstructured, error) {
 	return c.listItems(ctx, gvrDaemonSet, ns)
 }
-func (c *clientGo) Pods(ctx context.Context, ns string) ([]unstructured.Unstructured, error) {
-	return c.listItems(ctx, gvrPods, ns)
-}
 func (c *clientGo) EndpointSlices(ctx context.Context, ns, _ string) ([]unstructured.Unstructured, error) {
 	return c.listItems(ctx, gvrEndpointSli, ns)
+}
+func (c *clientGo) Services(ctx context.Context) ([]unstructured.Unstructured, error) {
+	return c.listItems(ctx, gvrServices, "")
 }
 
 func (c *clientGo) Can(ctx context.Context, attrs authv1.ResourceAttributes) (bool, error) {
@@ -119,21 +115,22 @@ func (c *clientGo) Can(ctx context.Context, attrs authv1.ResourceAttributes) (bo
 	return r.Status.Allowed, nil
 }
 
-func (c *clientGo) PatchFinalizers(ctx context.Context, gvr schema.GroupVersionResource, ns, name string, newFinalizers []string, rv string) error {
+func (c *clientGo) PatchFinalizers(ctx context.Context, gvr schema.GroupVersionResource, ns, name string, newFinalizers []string, rv string, dryRun bool) error {
 	patch, err := finalizersMergePatch(newFinalizers, rv)
 	if err != nil {
 		return err
 	}
 	r := c.dyn.Resource(gvr)
+	opts := metav1.PatchOptions{DryRun: dryRunOption(dryRun)}
 	if ns != "" {
-		_, err = r.Namespace(ns).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+		_, err = r.Namespace(ns).Patch(ctx, name, types.MergePatchType, patch, opts)
 		return err
 	}
-	_, err = r.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	_, err = r.Patch(ctx, name, types.MergePatchType, patch, opts)
 	return err
 }
 
-func (c *clientGo) FinalizeNamespace(ctx context.Context, name string, newSpecFinalizers []string, rv string) error {
+func (c *clientGo) FinalizeNamespace(ctx context.Context, name string, newSpecFinalizers []string, rv string, dryRun bool) error {
 	ns, err := c.cs.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("get namespace %s: %w", name, err)
@@ -144,17 +141,24 @@ func (c *clientGo) FinalizeNamespace(ctx context.Context, name string, newSpecFi
 			fmt.Errorf("resourceVersion changed (have %s, want %s)", ns.ResourceVersion, rv))
 	}
 	ns.Spec.Finalizers = toFinalizerNames(newSpecFinalizers)
-	_, err = c.cs.CoreV1().Namespaces().Finalize(ctx, ns, metav1.UpdateOptions{})
+	_, err = c.cs.CoreV1().Namespaces().Finalize(ctx, ns, metav1.UpdateOptions{DryRun: dryRunOption(dryRun)})
 	return err
 }
 
-func (c *clientGo) Delete(ctx context.Context, gvr schema.GroupVersionResource, ns, name, rv string) error {
-	opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{ResourceVersion: &rv}}
+func (c *clientGo) Delete(ctx context.Context, gvr schema.GroupVersionResource, ns, name, rv string, dryRun bool) error {
+	opts := metav1.DeleteOptions{DryRun: dryRunOption(dryRun), Preconditions: &metav1.Preconditions{ResourceVersion: &rv}}
 	r := c.dyn.Resource(gvr)
 	if ns != "" {
 		return r.Namespace(ns).Delete(ctx, name, opts)
 	}
 	return r.Delete(ctx, name, opts)
+}
+
+func dryRunOption(on bool) []string {
+	if on {
+		return []string{metav1.DryRunAll}
+	}
+	return nil
 }
 
 func toFinalizerNames(in []string) []corev1.FinalizerName {

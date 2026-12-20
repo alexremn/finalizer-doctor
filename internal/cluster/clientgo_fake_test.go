@@ -65,13 +65,13 @@ func TestClientGoDynamicReadAndMutate(t *testing.T) {
 	assert.Len(t, l.Items, 1)
 
 	// PatchFinalizers clears the finalizer.
-	require.NoError(t, c.PatchFinalizers(ctx, widgetGVR, "team-a", "w1", nil, got.GetResourceVersion()))
+	require.NoError(t, c.PatchFinalizers(ctx, widgetGVR, "team-a", "w1", nil, got.GetResourceVersion(), false))
 	after, err := c.Get(ctx, widgetGVR, "team-a", "w1")
 	require.NoError(t, err)
 	assert.Empty(t, after.GetFinalizers())
 
 	// Delete.
-	require.NoError(t, c.Delete(ctx, widgetGVR, "team-a", "w1", after.GetResourceVersion()))
+	require.NoError(t, c.Delete(ctx, widgetGVR, "team-a", "w1", after.GetResourceVersion(), false))
 	_, err = c.Get(ctx, widgetGVR, "team-a", "w1")
 	assert.True(t, apierrors.IsNotFound(err))
 }
@@ -93,9 +93,9 @@ func TestClientGoFinalizeNamespaceResourceVersionMismatch(t *testing.T) {
 	c := &clientGo{cs: cs}
 
 	// rv mismatch -> conflict, no finalize.
-	err := c.FinalizeNamespace(context.Background(), "foo", nil, "4")
+	err := c.FinalizeNamespace(context.Background(), "foo", nil, "4", false)
 	assert.True(t, apierrors.IsConflict(err), "stale resourceVersion must conflict")
 
 	// rv match -> finalize succeeds.
-	require.NoError(t, c.FinalizeNamespace(context.Background(), "foo", nil, "5"))
+	require.NoError(t, c.FinalizeNamespace(context.Background(), "foo", nil, "5", false))
 }

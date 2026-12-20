@@ -56,21 +56,13 @@ func newRootCmd(code *int) *cobra.Command {
 				*code = 1
 				return err
 			}
-			o.Interactive = isTTY()
 			o.Warn = cmd.ErrOrStderr()
-
-			// Interactive apply: show the fresh dry-run and, only if it found the
-			// target stuck, require the typed name. Otherwise the apply below refuses
-			// or errors by itself: without a typed name the gate never authorizes.
-			if o.Apply && o.Interactive {
-				dry := o
-				dry.Apply = false
-				dry.Interactive = false
-				if dout, dcode, derr := Run(cmd.Context(), client, dry); derr == nil && dcode == 2 {
-					_, _ = fmt.Fprint(cmd.OutOrStdout(), dout)
+			if isTTY() {
+				o.Prompt = func(explanation string) string {
+					_, _ = fmt.Fprint(cmd.OutOrStdout(), explanation)
 					_, _ = fmt.Fprint(cmd.ErrOrStderr(), "Type the resource name to confirm: ")
 					line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-					o.TypedName = strings.TrimSpace(line)
+					return strings.TrimSpace(line)
 				}
 			}
 
@@ -84,7 +76,7 @@ func newRootCmd(code *int) *cobra.Command {
 	f := cmd.Flags()
 	f.BoolVar(&o.All, "all", false, "scan the whole cluster for stuck objects (read-only)")
 	f.BoolVar(&o.Apply, "apply", false, "enable mutation (default off -> dry-run/explain)")
-	f.StringVar(&o.Confirm, "confirm", "", "proof-bound digest from the dry-run (required for non-interactive apply)")
+	f.StringVar(&o.Confirm, "confirm", "", "proof-bound digest from the dry-run (required without a terminal)")
 	f.StringVar(&o.Verdict, "verdict", "strict", "verdict strategy: strict|score")
 	f.StringVar(&o.Output, "output", "human", "output format: human|json")
 	f.StringVarP(&o.Namespace, "namespace", "n", "", "namespace for namespaced targets")

@@ -102,24 +102,30 @@ func appendAudit(path string, ref model.ResourceRef, records []string) error {
 
 // Options holds parsed CLI flags.
 type Options struct {
-	Target      string
-	Namespace   string
-	All         bool
-	Apply       bool
-	Confirm     string
-	Interactive bool      // TTY; root.go sets this
-	TypedName   string    // typed-name prompt input; root.go captures it
-	Verdict     string    // "strict" | "score"
-	Output      string    // "human" | "json"
-	AuditFile   string    // optional path to append audit records to
-	Warn        io.Writer // non-fatal notes (stderr); nil discards them
-	Now         time.Time
+	Target    string
+	Namespace string
+	All       bool
+	Apply     bool
+	Confirm   string
+	Verdict   string    // "strict" | "score"
+	Output    string    // "human" | "json"
+	AuditFile string    // optional path to append audit records to
+	Warn      io.Writer // non-fatal notes (stderr); nil discards them
+	Now       time.Time
+
+	// Prompt shows the operator what apply will do and returns the name they type.
+	// nil when there is no terminal: then only --confirm authorizes.
+	Prompt func(explanation string) string
 }
 
-// targetResult is one stuck object with the verdicts for all its finalizers.
+// targetResult is one stuck object with the verdicts for all its finalizers and,
+// when they are all DEAD, what apply would do about it.
 type targetResult struct {
 	obj      model.StuckObject
 	verdicts []model.Verdict
+	blocked  string // why a webhook would reject the clear; "" if none
+	orphans  []model.ResourceRef
+	plan     model.Plan
 }
 
 // Run executes the read pipeline (and, when Apply, the gated mutation). Returns
@@ -172,10 +178,27 @@ func Run(ctx context.Context, c cluster.Client, o Options) (string, int, error) 
 		return "no stuck resources found\n", 0, nil
 	}
 
-	if !o.Apply {
-		return renderDryRun(o, snap, results), 2, nil
+	for i := range results {
+		results[i].planClear(ctx, c, snap)
 	}
-	return runApply(ctx, c, o, snap, results, now)
+	if !o.Apply {
+		return renderDryRun(o, results), 2, nil
+	}
+	return runApply(ctx, c, o, results, now)
+}
+
+// planClear fills in what apply would do, so that the dry-run shows, the digest
+// covers and apply executes one and the same plan.
+func (r *targetResult) planClear(ctx context.Context, c cluster.Client, snap model.Snapshot) {
+	if combinedState(r.verdicts) != model.StateDead {
+		return
+	}
+	if blocked, note := webhook.Blocks(snap, r.obj.Ref); blocked {
+		r.blocked = note
+		return
+	}
+	r.orphans = detectOrphans(ctx, c, r.obj)
+	r.plan = plan.Build(r.obj, r.verdicts, r.orphans, false)
 }
 
 func strategyFor(o Options) verdict.Verdicter {
@@ -263,8 +286,12 @@ func renderOut(o Options, verdicts []model.Verdict, p model.Plan) string {
 	return render.Human(verdicts, p)
 }
 
-func renderDryRun(o Options, snap model.Snapshot, results []targetResult) string {
-	out := renderOut(o, allVerdicts(results), model.Plan{})
+func renderDryRun(o Options, results []targetResult) string {
+	var p model.Plan
+	for _, r := range results {
+		p.Actions = append(p.Actions, r.plan.Actions...)
+	}
+	out := renderOut(o, allVerdicts(results), p)
 	if o.Output == "json" {
 		return out
 	}
@@ -272,37 +299,41 @@ func renderDryRun(o Options, snap model.Snapshot, results []targetResult) string
 		if combinedState(r.verdicts) != model.StateDead {
 			continue
 		}
-		if blocked, note := webhook.Blocks(snap, r.obj.Ref); blocked {
-			out += "blocked: " + note + " — remove/fix the webhook, then re-run\n"
+		if r.blocked != "" {
+			out += "blocked: " + r.blocked + " — remove/fix the webhook, then re-run\n"
 			continue
 		}
-		d := apply.Digest(r.obj.Ref, r.verdicts, r.obj.ResourceVersion)
+		d := apply.Digest(r.obj.Ref, r.verdicts, r.obj.ResourceVersion, r.orphans)
 		out += fmt.Sprintf("to apply: kubectl finalizer-doctor %s --apply --confirm=%s\n", cliTarget(r.obj.Ref), d)
 	}
 	return out
 }
 
-func runApply(ctx context.Context, c cluster.Client, o Options, snap model.Snapshot, results []targetResult, now time.Time) (string, int, error) {
+func runApply(ctx context.Context, c cluster.Client, o Options, results []targetResult, now time.Time) (string, int, error) {
 	var out strings.Builder
+	ask := o.Prompt != nil && o.Confirm == ""
 	for _, r := range results {
-		if combinedState(r.verdicts) != model.StateDead {
-			fmt.Fprintf(&out, "refused: %s is not all-DEAD; investigate (dry-run for evidence)\n", r.obj.Ref)
+		var explanation string
+		if ask { // nobody has seen a dry-run yet
+			explanation = renderDryRun(o, []targetResult{r})
+		}
+		if combinedState(r.verdicts) != model.StateDead || r.blocked != "" {
+			out.WriteString(explanation)
+			if r.blocked != "" {
+				fmt.Fprintf(&out, "refused: %s\n", r.blocked)
+			} else {
+				fmt.Fprintf(&out, "refused: %s is not all-DEAD; investigate (dry-run for evidence)\n", r.obj.Ref)
+			}
 			return out.String(), 3, nil
 		}
-		if blocked, note := webhook.Blocks(snap, r.obj.Ref); blocked {
-			fmt.Fprintf(&out, "refused: %s\n", note)
+		gate := apply.Gate{Interactive: ask, Confirm: o.Confirm}
+		if ask {
+			gate = gate.WithTypedName(o.Prompt(explanation))
+		}
+		if err := gate.Authorize(r.obj.Ref, r.verdicts, r.obj.ResourceVersion, r.orphans); err != nil {
+			fmt.Fprintf(&out, "refused: %v (wrong name, or the digest is not from a current dry-run)\n", err)
 			return out.String(), 3, nil
 		}
-		gate := apply.Gate{Interactive: o.Interactive, Confirm: o.Confirm}
-		if o.Interactive {
-			gate = gate.WithTypedName(o.TypedName)
-		}
-		if err := gate.Authorize(r.obj.Ref, r.verdicts, r.obj.ResourceVersion); err != nil {
-			fmt.Fprintf(&out, "refused: %v\n", err)
-			return out.String(), 3, nil
-		}
-		orphans := detectOrphans(ctx, c, r.obj)
-		p := plan.Build(r.obj, r.verdicts, orphans, false)
 		target := r.obj.Ref
 		// Re-verify gates on the PARENT target's DEAD state (an orphan is not a
 		// finalizer-bearing object), but pins the action target's OWN
@@ -312,12 +343,18 @@ func runApply(ctx context.Context, c cluster.Client, o Options, snap model.Snaps
 			if err != nil || len(rr) == 0 {
 				return apply.ReverifyResult{State: model.StateUnknown}, err
 			}
+			if rr[0].obj.UID != r.obj.UID {
+				return apply.ReverifyResult{State: model.StateUnknown}, nil // recreated: not the object that was confirmed
+			}
 			if st := combinedState(rr[0].verdicts); st != model.StateDead {
 				return apply.ReverifyResult{State: st}, nil
 			}
 			cur, err := c.Get(ctx, actionRef.GVR, actionRef.Namespace, actionRef.Name)
 			if err != nil {
 				return apply.ReverifyResult{State: model.StateUnknown}, err
+			}
+			if actionRef != target && len(orphan.Detect(r.obj, []model.StuckObject{discover.OrphanCandidate(actionRef.GVR, cur)})) == 0 {
+				return apply.ReverifyResult{State: model.StateUnknown}, nil // got another owner since the scan
 			}
 			spec, _, _ := unstructured.NestedStringSlice(cur.Object, "spec", "finalizers")
 			return apply.ReverifyResult{
@@ -327,7 +364,7 @@ func runApply(ctx context.Context, c cluster.Client, o Options, snap model.Snaps
 				SpecFinalizers:     spec,
 			}, nil
 		}
-		res, err := apply.Execute(ctx, c, p, reverify)
+		res, err := apply.Execute(ctx, c, r.plan, reverify)
 		for _, a := range res.Audit {
 			fmt.Fprintf(&out, "applied: %s\n", a)
 		}

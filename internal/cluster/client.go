@@ -28,19 +28,19 @@ type Client interface {
 	CRDs(ctx context.Context) ([]unstructured.Unstructured, error)
 	ValidatingWebhooks(ctx context.Context) ([]unstructured.Unstructured, error)
 	MutatingWebhooks(ctx context.Context) ([]unstructured.Unstructured, error)
-	Deployments(ctx context.Context, namespace string) ([]unstructured.Unstructured, error)
 	StatefulSets(ctx context.Context, namespace string) ([]unstructured.Unstructured, error)
 	DaemonSets(ctx context.Context, namespace string) ([]unstructured.Unstructured, error)
-	Pods(ctx context.Context, namespace string) ([]unstructured.Unstructured, error)
 	EndpointSlices(ctx context.Context, namespace, serviceName string) ([]unstructured.Unstructured, error)
+	Services(ctx context.Context) ([]unstructured.Unstructured, error)
 
 	// Authorization preflight.
 	Can(ctx context.Context, attrs authv1.ResourceAttributes) (bool, error)
 
-	// Mutations (only invoked under --apply, after the gate).
-	PatchFinalizers(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string, newFinalizers []string, resourceVersion string) error
-	FinalizeNamespace(ctx context.Context, name string, newSpecFinalizers []string, resourceVersion string) error
-	Delete(ctx context.Context, gvr schema.GroupVersionResource, namespace, name, resourceVersion string) error
+	// Mutations (only invoked under --apply, after the gate). With dryRun the API
+	// server runs admission and validation but stores nothing.
+	PatchFinalizers(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string, newFinalizers []string, resourceVersion string, dryRun bool) error
+	FinalizeNamespace(ctx context.Context, name string, newSpecFinalizers []string, resourceVersion string, dryRun bool) error
+	Delete(ctx context.Context, gvr schema.GroupVersionResource, namespace, name, resourceVersion string, dryRun bool) error
 }
 
 // PreferredResources returns the server's preferred resource lists. A dead

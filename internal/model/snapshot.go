@@ -29,11 +29,13 @@ type OwnerRef struct {
 	APIVersion string
 	Kind       string
 	Name       string
+	UID        string
 }
 
 // StuckObject is one resource caught mid-deletion (or a candidate orphan).
 type StuckObject struct {
 	Ref  ResourceRef
+	UID  string
 	Kind string
 	// DeletionTimestamp is a plain *time.Time converted from metav1.Time at the
 	// discover/snapshot boundary; do not import metav1 into this package.
@@ -59,11 +61,10 @@ type Snapshot struct {
 	RawCRDs           []unstructured.Unstructured
 	RawValidating     []unstructured.Unstructured
 	RawMutating       []unstructured.Unstructured
-	RawDeployments    []unstructured.Unstructured
 	RawStatefulSets   []unstructured.Unstructured
 	RawDaemonSets     []unstructured.Unstructured
-	RawPods           []unstructured.Unstructured
 	RawEndpointSlices []unstructured.Unstructured
+	RawServices       []unstructured.Unstructured
 	SourceStatus      map[Source]ReadStatus
 }
 
@@ -71,4 +72,15 @@ type Snapshot struct {
 // sources are treated as not-readable, so missing reads veto a DEAD verdict.
 func (s Snapshot) Readable(src Source) bool {
 	return s.SourceStatus[src] == ReadOK
+}
+
+// HasService reports whether the Service exists. Check Readable(SourceServices)
+// first: an unread list has no Services in it.
+func (s Snapshot) HasService(namespace, name string) bool {
+	for _, svc := range s.RawServices {
+		if svc.GetNamespace() == namespace && svc.GetName() == name {
+			return true
+		}
+	}
+	return false
 }

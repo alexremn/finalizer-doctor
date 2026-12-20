@@ -22,11 +22,14 @@ func Human(verdicts []model.Verdict, plan model.Plan) string {
 		for _, e := range v.Evidence {
 			fmt.Fprintf(&b, "    %s %s\n", e.Class.Tag(), e.Observed)
 		}
+		if v.Advice != "" {
+			fmt.Fprintf(&b, "  try first:        %s\n", v.Advice)
+		}
 	}
 	if len(plan.Actions) > 0 {
 		fmt.Fprintln(&b, "  plan:")
 		for i, a := range plan.Actions {
-			fmt.Fprintf(&b, "    %d. %s %s (%s)\n", i+1, a.Kind, a.Finalizer, a.Reason)
+			fmt.Fprintf(&b, "    %d. %s\n", i+1, strings.Join(strings.Fields(fmt.Sprintf("%s %s %s (%s)", a.Kind, a.Target, a.Finalizer, a.Reason)), " "))
 		}
 	}
 	for _, n := range plan.Notes {

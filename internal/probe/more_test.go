@@ -13,7 +13,7 @@ import (
 func TestForAggregatesEvidence(t *testing.T) {
 	snap := model.Snapshot{
 		RawAPIServices: []unstructured.Unstructured{apiservice("v1.example.com", "example.com", true, "False")},
-		SourceStatus:   map[model.Source]model.ReadStatus{model.SourceAPIServices: model.ReadOK},
+		SourceStatus:   map[model.Source]model.ReadStatus{model.SourceAPIServices: model.ReadOK, model.SourceServices: model.ReadOK},
 	}
 	owner := model.OwnerCandidate{Finalizer: "example.com/x", Kind: "APIService", Group: "example.com"}
 	ev := For(owner, snap)

@@ -5,21 +5,28 @@ package orphan
 
 import "github.com/alexremn/finalizer-doctor/internal/model"
 
-// Detect returns candidate objects whose ownerReferences point at the target.
-// Matching is by APIVersion+Kind+Name (ownerReferences carry Kind, not GVR); each
-// returned ref is the candidate's own GVR, suitable for deletion.
+// Detect returns candidate objects owned by the target and by nothing else, like
+// the Kubernetes garbage collector: an object that has another owner is kept.
+// Owners are compared by UID, so a reference to an earlier object of the same name
+// does not match. Each returned ref is the candidate's own GVR, for deletion.
 func Detect(target model.StuckObject, candidates []model.StuckObject) []model.ResourceRef {
 	var out []model.ResourceRef
 	for _, c := range candidates {
 		if c.Ref == target.Ref {
 			continue // never treat the target as its own orphan
 		}
-		for _, owner := range c.OwnerRefs {
-			if owner.Name == target.Ref.Name && owner.Kind == target.Kind && owner.APIVersion == target.APIVersion {
-				out = append(out, c.Ref)
-				break
-			}
+		if solelyOwnedBy(target.UID, c.OwnerRefs) {
+			out = append(out, c.Ref)
 		}
 	}
 	return out
+}
+
+func solelyOwnedBy(uid string, owners []model.OwnerRef) bool {
+	for _, o := range owners {
+		if o.UID != uid {
+			return false
+		}
+	}
+	return uid != "" && len(owners) > 0
 }

@@ -25,7 +25,7 @@ func TestFakeCanRespectsAllowSet(t *testing.T) {
 
 func TestFakeRecordsMutations(t *testing.T) {
 	f := &Fake{}
-	require.NoError(t, f.FinalizeNamespace(context.Background(), "foo", nil, "42"))
+	require.NoError(t, f.FinalizeNamespace(context.Background(), "foo", nil, "42", false))
 	require.Len(t, f.Mutations, 1)
 	assert.Equal(t, "FinalizeNamespace foo rv=42", f.Mutations[0])
 }

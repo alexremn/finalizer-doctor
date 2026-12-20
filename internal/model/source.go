@@ -9,8 +9,7 @@ const (
 	SourceAPIServices    Source = "apiservices"
 	SourceCRDs           Source = "crds"
 	SourceWebhooks       Source = "webhooks"
-	SourceWorkloads      Source = "workloads"
-	SourcePods           Source = "pods"
 	SourceEndpointSlices Source = "endpointslices"
+	SourceServices       Source = "services"
 	SourceDiscovery      Source = "discovery"
 )

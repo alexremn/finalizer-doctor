@@ -19,10 +19,9 @@ func TestFakeReadersReturnFixtures(t *testing.T) {
 		CRDObjs:         one,
 		ValidatingObjs:  one,
 		MutatingObjs:    one,
-		DeploymentObjs:  one,
+		ServiceObjs:     one,
 		StatefulSetObjs: one,
 		DaemonSetObjs:   one,
-		PodObjs:         one,
 		EndpointObjs:    one,
 	}
 	ctx := context.Background()
@@ -32,14 +31,14 @@ func TestFakeReadersReturnFixtures(t *testing.T) {
 	assert.Len(t, pr, 1)
 
 	for _, fn := range []func(context.Context) ([]unstructured.Unstructured, error){
-		f.CRDs, f.ValidatingWebhooks, f.MutatingWebhooks,
+		f.CRDs, f.ValidatingWebhooks, f.MutatingWebhooks, f.Services,
 	} {
 		got, err := fn(ctx)
 		require.NoError(t, err)
 		assert.Len(t, got, 1)
 	}
 	for _, fn := range []func(context.Context, string) ([]unstructured.Unstructured, error){
-		f.Deployments, f.StatefulSets, f.DaemonSets, f.Pods,
+		f.StatefulSets, f.DaemonSets,
 	} {
 		got, err := fn(ctx, "")
 		require.NoError(t, err)
@@ -54,8 +53,8 @@ func TestFakeErrorInjectionEverywhere(t *testing.T) {
 	boom := assert.AnError
 	f := &Fake{Errs: map[string]error{
 		"ServerPreferredResources": boom, "List": boom, "CRDs": boom,
-		"ValidatingWebhooks": boom, "MutatingWebhooks": boom, "Deployments": boom,
-		"StatefulSets": boom, "DaemonSets": boom, "Pods": boom, "EndpointSlices": boom,
+		"ValidatingWebhooks": boom, "MutatingWebhooks": boom, "Services": boom,
+		"StatefulSets": boom, "DaemonSets": boom, "EndpointSlices": boom,
 		"Can": boom, "PatchFinalizers": boom, "FinalizeNamespace": boom, "Delete": boom,
 	}}
 	ctx := context.Background()
@@ -71,21 +70,19 @@ func TestFakeErrorInjectionEverywhere(t *testing.T) {
 	assert.Error(t, err)
 	_, err = f.MutatingWebhooks(ctx)
 	assert.Error(t, err)
-	_, err = f.Deployments(ctx, "")
+	_, err = f.Services(ctx)
 	assert.Error(t, err)
 	_, err = f.StatefulSets(ctx, "")
 	assert.Error(t, err)
 	_, err = f.DaemonSets(ctx, "")
 	assert.Error(t, err)
-	_, err = f.Pods(ctx, "")
-	assert.Error(t, err)
 	_, err = f.EndpointSlices(ctx, "", "")
 	assert.Error(t, err)
 	_, err = f.Can(ctx, authv1.ResourceAttributes{})
 	assert.Error(t, err)
-	assert.Error(t, f.PatchFinalizers(ctx, gvr, "n", "x", nil, "1"))
-	assert.Error(t, f.FinalizeNamespace(ctx, "x", nil, "1"))
-	assert.Error(t, f.Delete(ctx, gvr, "n", "x", "1"))
+	assert.Error(t, f.PatchFinalizers(ctx, gvr, "n", "x", nil, "1", false))
+	assert.Error(t, f.FinalizeNamespace(ctx, "x", nil, "1", false))
+	assert.Error(t, f.Delete(ctx, gvr, "n", "x", "1", false))
 }
 
 func TestFakeGetMissingErrorsLoudly(t *testing.T) {

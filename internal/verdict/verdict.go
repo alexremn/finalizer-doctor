@@ -10,9 +10,8 @@ type Verdicter interface {
 
 // livenessSources are the sources whose unreadability vetoes a DEAD verdict.
 var livenessSources = map[model.Source]bool{
-	model.SourceWorkloads:      true,
-	model.SourcePods:           true,
 	model.SourceEndpointSlices: true,
+	model.SourceServices:       true,
 }
 
 func isLivenessSource(s model.Source) bool { return livenessSources[s] }

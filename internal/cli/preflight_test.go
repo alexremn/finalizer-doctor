@@ -36,7 +36,7 @@ func TestRunPreflightDeniedMutateRefuses(t *testing.T) {
 func TestRunApplyWritesAuditFile(t *testing.T) {
 	path := t.TempDir() + "/audit.log"
 	f := deadCRFake() // nil Allowed -> permissive preflight
-	digest := apply.Digest(widgetRef(), []model.Verdict{{Finalizer: "example.com/cleanup", State: model.StateDead}}, "9")
+	digest := apply.Digest(widgetRef(), []model.Verdict{{Finalizer: "example.com/cleanup", State: model.StateDead}}, "9", nil)
 
 	_, code, err := Run(context.Background(), f, Options{
 		Target: "widgets.example.com/w1", Namespace: "team-a", Apply: true, Confirm: digest, AuditFile: path,

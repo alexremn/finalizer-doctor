@@ -17,22 +17,25 @@ func Map(finalizer string, snap model.Snapshot) model.OwnerCandidate {
 	if left == "" {
 		return model.OwnerCandidate{Finalizer: finalizer, Kind: "Unknown", MatchReason: "no parseable domain", Rank: 0}
 	}
-	// 1. CRD group match (highest-confidence non-builtin).
-	for _, crd := range snap.RawCRDs {
-		g, _, _ := unstructured.NestedString(crd.Object, "spec", "group")
-		if groupMatches(g, left) {
-			return model.OwnerCandidate{Finalizer: finalizer, Kind: "CRD", Group: g, MatchReason: "CRD group " + g, Rank: rankFor(g, left)}
+	// An exact group beats a parent domain; within each, a CRD beats an APIService.
+	for _, matches := range []func(g, left string) bool{exactGroup, groupMatches} {
+		for _, crd := range snap.RawCRDs {
+			g, _, _ := unstructured.NestedString(crd.Object, "spec", "group")
+			if matches(g, left) {
+				return model.OwnerCandidate{Finalizer: finalizer, Kind: "CRD", Group: g, MatchReason: "CRD group " + g, Rank: rankFor(g, left)}
+			}
 		}
-	}
-	// 2. APIService group match.
-	for _, as := range snap.RawAPIServices {
-		g, _, _ := unstructured.NestedString(as.Object, "spec", "group")
-		if groupMatches(g, left) {
-			return model.OwnerCandidate{Finalizer: finalizer, Kind: "APIService", Group: g, MatchReason: "APIService group " + g, Rank: rankFor(g, left)}
+		for _, as := range snap.RawAPIServices {
+			g, _, _ := unstructured.NestedString(as.Object, "spec", "group")
+			if matches(g, left) {
+				return model.OwnerCandidate{Finalizer: finalizer, Kind: "APIService", Group: g, MatchReason: "APIService group " + g, Rank: rankFor(g, left)}
+			}
 		}
 	}
 	return model.OwnerCandidate{Finalizer: finalizer, Kind: "Unknown", MatchReason: "domain " + left + " matched no CRD/APIService", Rank: 0}
 }
+
+func exactGroup(g, left string) bool { return g == left }
 
 // groupMatches reports whether an API group g owns the finalizer's left-hand
 // part. The left part is either "<name>.<group>" or "<group>"; both resolve to g
