@@ -27,6 +27,7 @@ func JSON(targets []Target) string {
 		Blocked           string       `json:"blocked,omitempty"`
 		Confirm           string       `json:"confirm,omitempty"`
 		ApplyCommand      string       `json:"applyCommand,omitempty"`
+		StuckInside       []string     `json:"stuckInside,omitempty"`
 	}
 	doc := struct {
 		Targets []outTarget `json:"targets"`
@@ -34,7 +35,7 @@ func JSON(targets []Target) string {
 	for _, t := range targets {
 		ot := outTarget{
 			Target: t.Arg, DeletionTimestamp: t.DeletedAt, State: string(t.State), Plan: t.Plan,
-			Blocked: t.Blocked, Confirm: t.Confirm, ApplyCommand: t.ApplyCommand(),
+			Blocked: t.Blocked, Confirm: t.Confirm, ApplyCommand: t.ApplyCommand(), StuckInside: t.StuckInside,
 		}
 		for _, v := range t.Verdicts {
 			ot.Verdicts = append(ot.Verdicts, outVerdict{
