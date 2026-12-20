@@ -12,4 +12,3 @@ func TestClassTag(t *testing.T) {
 	assert.Equal(t, "[ ok ]", ClassNeutral.Tag())
 	assert.Equal(t, "[????]", ClassUnreadable.Tag())
 }
-
