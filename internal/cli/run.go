@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -97,7 +99,16 @@ func cliTarget(ref model.ResourceRef) string {
 	return t
 }
 
-var plainArg = regexp.MustCompile(`^[A-Za-z0-9._:@%+=,-]+$`)
+// ownerArgs renders the --owner claims as arguments, in a stable order.
+func ownerArgs(owners map[string]string) string {
+	var s string
+	for _, fin := range slices.Sorted(maps.Keys(owners)) {
+		s += " --owner " + shellArg(fin+"="+owners[fin])
+	}
+	return s
+}
+
+var plainArg = regexp.MustCompile(`^[A-Za-z0-9._:@%+=,/-]+$`)
 
 // shellArg quotes s for a POSIX shell: some kinds (RBAC roles, for one) allow
 // almost any character in a name. A name with a control character is shown
@@ -139,11 +150,12 @@ type Options struct {
 	All       bool
 	Apply     bool
 	Confirm   string
-	Verdict   string        // only "strict"; the flag is deprecated
-	Output    string        // "human" | "json"
-	AuditFile string        // optional path to append audit records to
-	MinAge    time.Duration // --all skips objects deleted more recently than this
-	Warn      io.Writer     // non-fatal notes (stderr); nil discards them
+	Verdict   string            // only "strict"; the flag is deprecated
+	Output    string            // "human" | "json"
+	AuditFile string            // optional path to append audit records to
+	MinAge    time.Duration     // --all skips objects deleted more recently than this
+	Owners    map[string]string // --owner: finalizer -> "namespace/name" of its controller's workload
+	Warn      io.Writer         // non-fatal notes (stderr); nil discards them
 	Now       time.Time
 
 	// Prompt shows the operator what apply will do and returns the name they type.
@@ -206,9 +218,12 @@ func Run(ctx context.Context, c cluster.Client, o Options) (string, int, error) 
 		}
 	}
 
-	snap, results, err := diagnose(ctx, c, refs, now)
+	snap, results, err := diagnose(ctx, c, refs, now, o.Owners)
 	if err != nil {
 		return "", 1, err
+	}
+	if unused := unusedClaims(o.Owners, results); len(unused) > 0 {
+		return "", 1, &InvalidInvocation{Msg: fmt.Sprintf("--owner %s: no such finalizer on the target, or it is attributed already", strings.Join(unused, ", "))}
 	}
 	if len(results) == 0 {
 		// Every target finished deleting (or became unreadable) since it was found.
@@ -248,7 +263,7 @@ func (r *targetResult) planClear(ctx context.Context, c cluster.Client, snap mod
 }
 
 // diagnose builds a snapshot for the given refs and verdicts every finalizer.
-func diagnose(ctx context.Context, c cluster.Client, refs []model.ResourceRef, now time.Time) (model.Snapshot, []targetResult, error) {
+func diagnose(ctx context.Context, c cluster.Client, refs []model.ResourceRef, now time.Time, owners map[string]string) (model.Snapshot, []targetResult, error) {
 	snap, err := snapshot.Build(ctx, c, refs, now)
 	if err != nil {
 		return model.Snapshot{}, nil, fmt.Errorf("snapshot: %w", err)
@@ -265,7 +280,13 @@ func diagnose(ctx context.Context, c cluster.Client, refs []model.ResourceRef, n
 				continue
 			}
 			owner := mapping.Map(fin, snap)
-			v := verdict.Strict{}.Verdict(owner, probe.For(owner, snap))
+			ev := probe.For(owner, snap)
+			if w, ok := owners[fin]; ok && (owner.Kind == "CRD" || owner.Kind == "Unknown") {
+				owner = model.OwnerCandidate{Finalizer: fin, Kind: "Workload", MatchReason: "you named " + w + " with --owner"}
+				found, unreadable := workloadsNamed(ctx, c, w)
+				ev = probe.NamedWorkload(w, found, unreadable)
+			}
+			v := verdict.Strict{}.Verdict(owner, ev)
 			v.Advice = mapping.Advice(fin)
 			tr.verdicts = append(tr.verdicts, v)
 		}
@@ -281,6 +302,45 @@ func orphanScanNamespace(obj model.StuckObject) string {
 		return obj.Ref.Name
 	}
 	return obj.Ref.Namespace
+}
+
+var workloadKinds = map[string]string{"deployments": "Deployment", "statefulsets": "StatefulSet", "daemonsets": "DaemonSet"}
+
+// workloadsNamed reads the Deployment, StatefulSet and DaemonSet named
+// "namespace/name": which exist, and whether any could not be read.
+func workloadsNamed(ctx context.Context, c cluster.Client, workload string) ([]string, bool) {
+	ns, name, _ := strings.Cut(workload, "/")
+	var found []string
+	unreadable := false
+	for _, res := range []string{"deployments", "statefulsets", "daemonsets"} {
+		_, err := c.Get(ctx, schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: res}, ns, name)
+		switch {
+		case err == nil:
+			found = append(found, workloadKinds[res])
+		case !apierrors.IsNotFound(err):
+			unreadable = true
+		}
+	}
+	return found, unreadable
+}
+
+// unusedClaims returns the --owner finalizers that matched nothing: not on the
+// target, or attributed already.
+func unusedClaims(owners map[string]string, results []targetResult) []string {
+	var unused []string
+	for fin := range owners {
+		used := false
+		for _, r := range results {
+			for _, v := range r.verdicts {
+				used = used || (v.Finalizer == fin && v.Owner.Kind == "Workload")
+			}
+		}
+		if !used {
+			unused = append(unused, fin)
+		}
+	}
+	slices.Sort(unused)
+	return unused
 }
 
 // stuckInside lists the stuck objects in the namespace, as arguments for this
@@ -331,7 +391,7 @@ func renderDryRun(o Options, results []targetResult, now time.Time) string {
 	targets := make([]render.Target, 0, len(results))
 	for _, r := range results {
 		t := render.Target{
-			Arg: cliTarget(r.obj.Ref), DeletedAt: r.obj.DeletionTimestamp, State: combinedState(r.verdicts),
+			Arg: cliTarget(r.obj.Ref), ApplyArgs: ownerArgs(o.Owners), DeletedAt: r.obj.DeletionTimestamp, State: combinedState(r.verdicts),
 			Verdicts: r.verdicts, Plan: r.plan, Blocked: r.blocked, StuckInside: r.inside,
 		}
 		if t.State == model.StateDead && r.blocked == "" {
@@ -378,7 +438,7 @@ func runApply(ctx context.Context, c cluster.Client, o Options, results []target
 		// finalizer-bearing object), but pins the action target's OWN
 		// resourceVersion so each mutation has a correct precondition.
 		reverify := func(actionRef model.ResourceRef) (apply.ReverifyResult, error) {
-			_, rr, err := diagnose(ctx, c, []model.ResourceRef{target}, now)
+			_, rr, err := diagnose(ctx, c, []model.ResourceRef{target}, now, o.Owners)
 			if err != nil || len(rr) == 0 {
 				return apply.ReverifyResult{State: model.StateUnknown}, err
 			}

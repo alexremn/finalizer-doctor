@@ -54,7 +54,7 @@ func deadCRFake() *clustertest.Fake {
 func TestRunApplySucceedsWithMatchingDigest(t *testing.T) {
 	f := deadCRFake()
 	// The dry-run would print this digest; compute the same proof here.
-	digest := apply.Digest(widgetRef(), []model.Verdict{{Finalizer: "example.com/cleanup", State: model.StateDead}}, "9", nil)
+	digest := apply.Digest(widgetRef(), []model.Verdict{{Finalizer: "example.com/cleanup", State: model.StateDead, Owner: model.OwnerCandidate{MatchReason: "APIService group example.com"}}}, "9", nil)
 
 	out, code, err := Run(context.Background(), f, Options{
 		Target: "widgets.example.com/w1", Namespace: "team-a", Apply: true, Confirm: digest,
@@ -71,7 +71,7 @@ func TestRunDryRunPrintsApplyHintWithDigest(t *testing.T) {
 	out, code, err := Run(context.Background(), f, Options{Target: "widgets.example.com/w1", Namespace: "team-a", Output: "human"})
 	require.NoError(t, err)
 	assert.Equal(t, 2, code)
-	digest := apply.Digest(widgetRef(), []model.Verdict{{Finalizer: "example.com/cleanup", State: model.StateDead}}, "9", nil)
+	digest := apply.Digest(widgetRef(), []model.Verdict{{Finalizer: "example.com/cleanup", State: model.StateDead, Owner: model.OwnerCandidate{MatchReason: "APIService group example.com"}}}, "9", nil)
 	// The hint must be a command the CLI itself accepts (copy-paste runnable).
 	assert.Contains(t, out, "to apply: kubectl finalizer-doctor widgets.example.com/w1 -n team-a --apply --confirm="+digest+"\n")
 }

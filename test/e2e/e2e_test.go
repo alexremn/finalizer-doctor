@@ -259,3 +259,31 @@ func TestApplyDeletesOnlyWhatTheDryRunShowedAndNeverHalfway(t *testing.T) {
 	assert.NotContains(t, left, "configmap/parent")
 	assert.Contains(t, left, "configmap/shared")
 }
+
+// An uninstalled operator's finalizer cannot be attributed. --owner names the
+// workload that ran its controller; only its absence lets the clear happen.
+func TestOwnerClaimClearsOnlyWhenTheNamedWorkloadIsGone(t *testing.T) {
+	const ns = "e2e-owner"
+	kubectl(t, "", "create", "namespace", ns)
+	kubectlCleanup(t, "delete", "namespace", ns, "--timeout=90s")
+	kubectl(t, "", "-n", ns, "create", "deployment", "running-operator", "--image=registry.k8s.io/pause:3.10", "--replicas=0")
+	for _, cm := range []string{"left-behind", "still-served"} {
+		kubectl(t, `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"`+cm+`","finalizers":["operator.invalid/cleanup"]}}`, "-n", ns, "apply", "-f", "-")
+		kubectlCleanup(t, "-n", ns, "patch", "configmap", cm, "--type=merge", "-p", `{"metadata":{"finalizers":null}}`)
+		kubectl(t, "", "-n", ns, "delete", "configmap", cm, "--wait=false")
+	}
+
+	out, errOut, code := fd(t, "cm/still-served", "-n", ns, "--owner", "operator.invalid/cleanup="+ns+"/running-operator")
+	assert.Equal(t, 2, code, out+errOut)
+	assert.Contains(t, out, "verdict:          SLOW")
+	assert.NotContains(t, out, "to apply")
+
+	out, errOut, code = fd(t, "cm/left-behind", "-n", ns, "--owner", "operator.invalid/cleanup="+ns+"/uninstalled-operator")
+	require.Equal(t, 2, code, out+errOut)
+	assert.Contains(t, out, "verdict:          DEAD")
+	hint := regexp.MustCompile(`(?m)^to apply: kubectl finalizer-doctor (.+)$`).FindStringSubmatch(out)
+	require.NotNil(t, hint, out)
+	out, errOut, code = fd(t, strings.Fields(hint[1])...)
+	require.Equal(t, 0, code, out+errOut)
+	assert.Contains(t, out, "result: configmaps/left-behind -n "+ns+" is gone")
+}

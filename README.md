@@ -95,6 +95,23 @@ protection, foreground deletion, load-balancer cleanup and others) are never
 cleared; the output says what each one waits for. After `--apply`, the object
 is read again and the output says whether it is gone.
 
+### An operator that was uninstalled
+
+When an operator is uninstalled before its custom resources, their finalizers
+stay behind with nobody to remove them. finalizer-doctor cannot tell which
+workload ran that operator, so it reports `UNKNOWN`. If you know, name it:
+
+```bash
+kubectl finalizer-doctor certificates.cert-manager.io/web -n team-a \
+  --owner cert-manager.io/certificate-cleanup=cert-manager/cert-manager
+```
+
+The finalizer is then `DEAD` only if no Deployment, StatefulSet or DaemonSet by
+that name exists in that namespace, and `SLOW` if one does. This rests on your
+claim: name the wrong workload and a live controller's finalizer can be cleared.
+`--owner` applies only to finalizers the tool cannot attribute itself, and the
+`--confirm` digest binds the claim.
+
 ### Shell completion
 
 kubectl 1.26 and later completes plugin commands through a

@@ -52,7 +52,7 @@ func TestStuckNamespaceListsTheStuckObjectsInsideIt(t *testing.T) {
 func afterApply(after func() (*unstructured.Unstructured, error)) func() *clustertest.Fake {
 	return func() *clustertest.Fake {
 		f := &clustertest.Fake{APIServiceObjs: []unstructured.Unstructured{deadAPIService()}}
-		f.GetFn = func(ctx context.Context, gvr schema.GroupVersionResource, ns, name string) (*unstructured.Unstructured, error) {
+		f.GetFn = func(context.Context, schema.GroupVersionResource, string, string) (*unstructured.Unstructured, error) {
 			if len(f.Mutations) > 0 {
 				return after()
 			}
