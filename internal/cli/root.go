@@ -127,6 +127,7 @@ func buildClient(kubeconfig, kcontext string, timeout time.Duration) (cluster.Cl
 	if timeout > 0 {
 		cfg.Timeout = timeout // per-request timeout at the HTTP client level
 	}
+	cfg.QPS, cfg.Burst = 50, 300 // kubectl's limits; client-go's 5/s makes a scan take minutes
 	// Don't print apiserver deprecation warnings for resources we only enumerate.
 	cfg.WarningHandler = rest.NoWarnings{}
 	return cluster.NewFromConfig(cfg)
