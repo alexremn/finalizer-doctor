@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/alexremn/finalizer-doctor/internal/cluster/clustertest"
@@ -61,4 +62,38 @@ func TestExecuteStopsOnFirstError(t *testing.T) {
 	res, err := Execute(context.Background(), f, plan, dead("5", []string{"op/x"}, nil))
 	require.Error(t, err)
 	assert.Equal(t, 0, res.Completed)
+}
+
+// conflicting answers the first n real patches with 409 Conflict, as when
+// somebody else writes the object between the re-read and the patch.
+type conflicting struct {
+	*clustertest.Fake
+	n int
+}
+
+func (c *conflicting) PatchFinalizers(ctx context.Context, gvr schema.GroupVersionResource, ns, name string, fins []string, rv string, dryRun bool) error {
+	if !dryRun && c.n > 0 {
+		c.n--
+		return apierrors.NewConflict(gvr.GroupResource(), name, assert.AnError)
+	}
+	return c.Fake.PatchFinalizers(ctx, gvr, ns, name, fins, rv, dryRun)
+}
+
+func clearPlan() model.Plan {
+	return model.Plan{Actions: []model.Action{{Kind: model.ActionClearFinalizer, Target: nsRef(), Finalizer: "a"}}}
+}
+
+func TestExecuteRetriesAfterAConcurrentWrite(t *testing.T) {
+	c := &conflicting{Fake: &clustertest.Fake{}, n: 1}
+	res, err := Execute(context.Background(), c, clearPlan(), dead("7", []string{"a"}, nil))
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Completed)
+	assert.Len(t, c.Mutations, 1)
+}
+
+func TestExecuteGivesUpWhenTheObjectKeepsChanging(t *testing.T) {
+	c := &conflicting{Fake: &clustertest.Fake{}, n: 100}
+	_, err := Execute(context.Background(), c, clearPlan(), dead("7", []string{"a"}, nil))
+	require.Error(t, err)
+	assert.Empty(t, c.Mutations)
 }

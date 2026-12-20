@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -64,4 +65,48 @@ func TestRunApplyWebhookBlockedRefuses(t *testing.T) {
 	assert.Equal(t, 3, code)
 	assert.Contains(t, out, "refused")
 	assert.Empty(t, blockedFake().Mutations)
+}
+
+// A webhook on namespaces does not see /finalize, a separate subresource.
+func TestWebhookOnNamespacesDoesNotBlockFinalize(t *testing.T) {
+	hook := failWebhookConfig()
+	whs, _, _ := unstructured.NestedSlice(hook.Object, "webhooks")
+	_ = unstructured.SetNestedSlice(whs[0].(map[string]any), []any{map[string]any{"operations": []any{"UPDATE"}, "apiGroups": []any{""}, "resources": []any{"namespaces"}}}, "rules")
+	_ = unstructured.SetNestedSlice(hook.Object, whs, "webhooks")
+	f := &clustertest.Fake{GetFn: getOnly(stuckNamespace()), APIServiceObjs: []unstructured.Unstructured{unavailableAPI("a.io", "ServiceNotFound")}, ValidatingObjs: []unstructured.Unstructured{hook}}
+	out, _ := run(t, f, Options{Target: "ns/demo"})
+	assert.Contains(t, out, "to apply:")
+}
+
+func TestWebhookLimitedToOtherNamespacesDoesNotBlock(t *testing.T) {
+	for team, blocked := range map[string]bool{"a": true, "b": false} {
+		hook := failWebhookConfig()
+		whs, _, _ := unstructured.NestedSlice(hook.Object, "webhooks")
+		whs[0].(map[string]any)["namespaceSelector"] = map[string]any{"matchLabels": map[string]any{"team": team}}
+		_ = unstructured.SetNestedSlice(hook.Object, whs, "webhooks")
+		ns := unstructured.Unstructured{Object: map[string]any{}}
+		ns.SetName("team-a")
+		ns.SetLabels(map[string]string{"team": "a"})
+		cr := stuckCR()
+		f := &clustertest.Fake{APIServiceObjs: []unstructured.Unstructured{deadAPIService()}, ValidatingObjs: []unstructured.Unstructured{hook}}
+		f.GetFn = func(_ context.Context, gvr schema.GroupVersionResource, _, _ string) (*unstructured.Unstructured, error) {
+			if gvr.Resource == "namespaces" {
+				return ns.DeepCopy(), nil
+			}
+			return cr.DeepCopy(), nil
+		}
+		out, _ := run(t, f, widgetOpts)
+		assert.Equal(t, blocked, strings.Contains(out, "blocked:"), "selector team=%s:\n%s", team, out)
+	}
+}
+
+func TestWebhookOnNamespaceFinalizeBlocksTheNamespaceClear(t *testing.T) {
+	hook := failWebhookConfig()
+	whs, _, _ := unstructured.NestedSlice(hook.Object, "webhooks")
+	_ = unstructured.SetNestedSlice(whs[0].(map[string]any), []any{map[string]any{"operations": []any{"UPDATE"}, "apiGroups": []any{""}, "resources": []any{"namespaces/finalize"}}}, "rules")
+	_ = unstructured.SetNestedSlice(hook.Object, whs, "webhooks")
+	f := &clustertest.Fake{GetFn: getOnly(stuckNamespace()), APIServiceObjs: []unstructured.Unstructured{unavailableAPI("a.io", "ServiceNotFound")}, ValidatingObjs: []unstructured.Unstructured{hook}}
+	out, _ := run(t, f, Options{Target: "ns/demo"})
+	assert.Contains(t, out, "blocked:")
+	assert.NotContains(t, out, "to apply:")
 }

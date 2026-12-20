@@ -34,23 +34,35 @@ func (e *InvalidInvocation) Error() string { return e.Msg }
 
 var errApplyWithAll = &InvalidInvocation{Msg: "--apply cannot be combined with --all"}
 
-// preflight checks the RBAC verbs the run needs via SelfSubjectAccessReview and
-// returns a clear error on the first denial. Reads degrade gracefully elsewhere,
-// so it checks `get` on the target always and the mutating verb when --apply.
-func preflight(ctx context.Context, c cluster.Client, ref model.ResourceRef, apply bool) error {
+// preflight checks via SelfSubjectAccessReview that the target can be read, and
+// returns a clear error if not. Other reads degrade gracefully elsewhere.
+func preflight(ctx context.Context, c cluster.Client, ref model.ResourceRef) error {
 	get := authv1.ResourceAttributes{Group: ref.GVR.Group, Resource: ref.GVR.Resource, Namespace: ref.Namespace, Name: ref.Name, Verb: "get"}
-	if err := mustAllow(ctx, c, get, "get", resourceDesc(ref)); err != nil {
-		return err
+	return mustAllow(ctx, c, get, "get", resourceDesc(ref))
+}
+
+// mayPerform checks the permission for every action of the plan, so that a
+// missing one is reported before anything changes.
+func mayPerform(ctx context.Context, c cluster.Client, p model.Plan) error {
+	for _, a := range p.Actions {
+		t := a.Target
+		attrs := authv1.ResourceAttributes{Group: t.GVR.Group, Resource: t.GVR.Resource, Namespace: t.Namespace, Name: t.Name}
+		desc := resourceDesc(t)
+		switch a.Kind {
+		case model.ActionCleanOrphan:
+			attrs.Verb = "delete"
+		case model.ActionClearFinalizer:
+			attrs.Verb = "patch"
+		case model.ActionFinalizeNamespace:
+			attrs.Verb, attrs.Subresource, desc = "update", "finalize", "namespaces/finalize"
+		default:
+			return fmt.Errorf("unknown action kind %q", a.Kind)
+		}
+		if err := mustAllow(ctx, c, attrs, attrs.Verb, desc); err != nil {
+			return err
+		}
 	}
-	if !apply {
-		return nil
-	}
-	if ref.GVR.Resource == "namespaces" {
-		fin := authv1.ResourceAttributes{Resource: "namespaces", Subresource: "finalize", Verb: "update", Name: ref.Name}
-		return mustAllow(ctx, c, fin, "update", "namespaces/finalize")
-	}
-	patch := authv1.ResourceAttributes{Group: ref.GVR.Group, Resource: ref.GVR.Resource, Namespace: ref.Namespace, Name: ref.Name, Verb: "patch"}
-	return mustAllow(ctx, c, patch, "patch", resourceDesc(ref))
+	return nil
 }
 
 func mustAllow(ctx context.Context, c cluster.Client, attrs authv1.ResourceAttributes, verb, desc string) error {
@@ -152,7 +164,7 @@ func Run(ctx context.Context, c cluster.Client, o Options) (string, int, error) 
 	// Then hold the explicit target to the same "stuck" bar --all scans for: a
 	// missing target is an error, a live one is never diagnosed or cleared.
 	if !o.All {
-		if err := preflight(ctx, c, refs[0], o.Apply); err != nil {
+		if err := preflight(ctx, c, refs[0]); err != nil {
 			return "", 1, err
 		}
 		obj, err := c.Get(ctx, refs[0].GVR, refs[0].Namespace, refs[0].Name)
@@ -193,9 +205,15 @@ func (r *targetResult) planClear(ctx context.Context, c cluster.Client, snap mod
 	if combinedState(r.verdicts) != model.StateDead {
 		return
 	}
-	if blocked, note := webhook.Blocks(snap, r.obj.Ref); blocked {
-		r.blocked = note
-		return
+	for _, a := range plan.Build(r.obj, r.verdicts, nil, false).Actions {
+		sub := ""
+		if a.Kind == model.ActionFinalizeNamespace {
+			sub = "finalize"
+		}
+		if blocked, note := webhook.Blocks(snap, r.obj, sub); blocked {
+			r.blocked = note
+			return
+		}
 	}
 	r.orphans = detectOrphans(ctx, c, r.obj)
 	r.plan = plan.Build(r.obj, r.verdicts, r.orphans, false)
@@ -325,6 +343,9 @@ func runApply(ctx context.Context, c cluster.Client, o Options, results []target
 				fmt.Fprintf(&out, "refused: %s is not all-DEAD; investigate (dry-run for evidence)\n", r.obj.Ref)
 			}
 			return out.String(), 3, nil
+		}
+		if err := mayPerform(ctx, c, r.plan); err != nil {
+			return out.String(), 1, err
 		}
 		gate := apply.Gate{Interactive: ask, Confirm: o.Confirm}
 		if ask {
