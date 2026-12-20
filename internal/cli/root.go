@@ -51,10 +51,13 @@ func newRootCmd(code *int) *cobra.Command {
 				*code = 1
 				return err
 			}
-			client, err := buildClient(kubeconfig, kcontext, timeout)
+			client, ns, err := buildClient(kubeconfig, kcontext, timeout)
 			if err != nil {
 				*code = 1
 				return err
+			}
+			if o.Namespace == "" {
+				o.Namespace = ns // the context's namespace, as kubectl does
 			}
 			o.Warn = cmd.ErrOrStderr()
 			if isTTY() {
@@ -80,7 +83,8 @@ func newRootCmd(code *int) *cobra.Command {
 	f.StringVar(&o.Verdict, "verdict", "strict", "verdict strategy (strict is the only one)")
 	_ = f.MarkDeprecated("verdict", "strict is the only verdict strategy; drop the flag")
 	f.StringVar(&o.Output, "output", "human", "output format: human|json")
-	f.StringVarP(&o.Namespace, "namespace", "n", "", "namespace for namespaced targets")
+	f.StringVarP(&o.Namespace, "namespace", "n", "", "namespace for namespaced targets (default: the context's)")
+	f.DurationVar(&o.MinAge, "min-age", 5*time.Minute, "with --all, skip objects that started deleting less than this long ago")
 	f.StringVar(&kubeconfig, "kubeconfig", "", "path to the kubeconfig file")
 	f.StringVar(&kcontext, "context", "", "kube context to use")
 	f.DurationVar(&timeout, "timeout", 30*time.Second, "per-API-call timeout")
@@ -102,11 +106,13 @@ func validate(o Options) error {
 		return &InvalidInvocation{Msg: fmt.Sprintf("invalid --verdict %q: strict is the only verdict strategy", o.Verdict)}
 	case o.Output != "human" && o.Output != "json":
 		return &InvalidInvocation{Msg: fmt.Sprintf("invalid --output %q: want human|json", o.Output)}
+	case o.Apply && o.Output == "json":
+		return &InvalidInvocation{Msg: "--output json is for the dry-run; --apply reports what it did as text"}
 	}
 	return nil
 }
 
-func buildClient(kubeconfig, kcontext string, timeout time.Duration) (cluster.Client, error) {
+func buildClient(kubeconfig, kcontext string, timeout time.Duration) (cluster.Client, string, error) {
 	rules := clientcmd.NewDefaultClientConfigLoadingRules()
 	if kubeconfig != "" {
 		rules.ExplicitPath = kubeconfig
@@ -115,9 +121,10 @@ func buildClient(kubeconfig, kcontext string, timeout time.Duration) (cluster.Cl
 	if kcontext != "" {
 		overrides.CurrentContext = kcontext
 	}
-	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, overrides).ClientConfig()
+	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, overrides)
+	cfg, err := loader.ClientConfig()
 	if err != nil {
-		return nil, fmt.Errorf("kube config: %w", err)
+		return nil, "", fmt.Errorf("kube config: %w", err)
 	}
 	if timeout > 0 {
 		cfg.Timeout = timeout // per-request timeout at the HTTP client level
@@ -125,7 +132,12 @@ func buildClient(kubeconfig, kcontext string, timeout time.Duration) (cluster.Cl
 	cfg.QPS, cfg.Burst = 50, 300 // kubectl's limits; client-go's 5/s makes a scan take minutes
 	// Don't print apiserver deprecation warnings for resources we only enumerate.
 	cfg.WarningHandler = rest.NoWarnings{}
-	return cluster.NewFromConfig(cfg)
+	ns, _, err := loader.Namespace()
+	if err != nil {
+		return nil, "", fmt.Errorf("kube config: %w", err)
+	}
+	c, err := cluster.NewFromConfig(cfg)
+	return c, ns, err
 }
 
 // isTTY asks the terminal driver: a ModeCharDevice check also matches /dev/null.

@@ -73,32 +73,39 @@ kubectl krew install finalizer-doctor
 # Diagnose a stuck namespace (dry-run, human output)
 kubectl finalizer-doctor ns/my-namespace
 
-# Any finalizer-blocked resource
+# Any finalizer-blocked resource (-n defaults to the context's namespace)
 kubectl finalizer-doctor widgets.example.com/foo -n team-a
 
 # Machine-readable output for CI
 kubectl finalizer-doctor ns/my-namespace --output json
 
-# Scan the whole cluster for stuck objects (read-only)
+# Scan the whole cluster for stuck objects (read-only); objects that started
+# deleting less than --min-age ago (default 5m) are still being deleted normally
 kubectl finalizer-doctor --all
 
 # Apply (mutates) — requires the proof-bound digest the dry-run printed
 kubectl finalizer-doctor ns/my-namespace --apply --confirm=<digest>
 ```
 
-`--apply` cannot be combined with `--all`.
+`--apply` cannot be combined with `--all` or `--output json`.
+
+The output names each stuck object and how long it has been deleting. With
+`--output json` it is one entry per object under `targets`, with the object
+(`target`), `deletionTimestamp`, the combined `state`, the `verdicts` and the
+`plan`, and, when it can be cleared, the `confirm` digest and the full
+`applyCommand`.
 
 ### Exit codes
 
 | Code | Meaning |
 |------|---------|
 | `0` | nothing stuck (incl. a dry-run on a target that is not terminating), or apply cleared cleanly |
-| `1` | operational error or invalid invocation (e.g. target not found, bad flag value, `--apply` with `--all`) |
+| `1` | operational error or invalid invocation (e.g. target not found, bad flag value, `--apply` with `--all`), or `--all` found nothing but could not list every resource |
 | `2` | stuck object(s) found (report-mode signal for CI) |
 | `3` | refused (SLOW/UNKNOWN, gate not satisfied, blocker, re-verify changed, `--apply` on a target that is not terminating) |
 
 `--all` skips API groups whose discovery fails (typically a dead aggregated
-APIService) and names them in a warning on stderr.
+APIService) and resources it may not list, and names both in warnings on stderr.
 
 ## Safety model
 

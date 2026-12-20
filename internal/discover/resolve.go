@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -50,15 +51,21 @@ func ParseTarget(in, defaultNS string) (Target, error) {
 	return t, nil
 }
 
-// Scan lists every preferred, listable resource and returns refs for stuck
-// objects (see IsStuck), plus the group-versions whose discovery failed and so
-// were not scanned.
-func Scan(ctx context.Context, c cluster.Client) ([]model.ResourceRef, []string, error) {
+// Scanned is what a cluster-wide scan found, and what it could not look at.
+type Scanned struct {
+	Refs         []model.ResourceRef
+	Undiscovered []string // group-versions whose discovery failed
+	Unlisted     []string // resources that could not be listed, e.g. for lack of RBAC
+}
+
+// Scan lists every preferred, listable resource and returns refs for objects
+// that are stuck (see IsStuck) and whose deletion started by deletedBefore.
+func Scan(ctx context.Context, c cluster.Client, deletedBefore time.Time) (Scanned, error) {
 	lists, skipped, err := cluster.PreferredResources(ctx, c)
 	if err != nil {
-		return nil, nil, fmt.Errorf("discovery failed: %w", err)
+		return Scanned{}, fmt.Errorf("discovery failed: %w", err)
 	}
-	var refs []model.ResourceRef
+	s := Scanned{Undiscovered: skipped}
 	for _, rl := range lists {
 		gv, err := schema.ParseGroupVersion(rl.GroupVersion)
 		if err != nil {
@@ -71,17 +78,18 @@ func Scan(ctx context.Context, c cluster.Client) ([]model.ResourceRef, []string,
 			gvr := gv.WithResource(r.Name)
 			objs, err := c.List(ctx, gvr, "")
 			if err != nil {
-				continue // unreadable group: skip, do not fail the whole scan
+				s.Unlisted = append(s.Unlisted, gvr.GroupResource().String())
+				continue // do not fail the whole scan
 			}
 			for i := range objs.Items {
 				o := objs.Items[i]
-				if IsStuck(&o) {
-					refs = append(refs, model.ResourceRef{GVR: gvr, Namespace: o.GetNamespace(), Name: o.GetName()})
+				if IsStuck(&o) && !o.GetDeletionTimestamp().After(deletedBefore) {
+					s.Refs = append(s.Refs, model.ResourceRef{GVR: gvr, Namespace: o.GetNamespace(), Name: o.GetName()})
 				}
 			}
 		}
 	}
-	return refs, skipped, nil
+	return s, nil
 }
 
 // IsStuck reports whether o is being deleted and is held by a finalizer, in

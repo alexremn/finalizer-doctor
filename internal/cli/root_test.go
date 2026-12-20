@@ -48,6 +48,7 @@ func TestRootRejectsInvalidFlagsBeforeLoadingKubeconfig(t *testing.T) {
 		{"--apply", "--all"},
 		{"ns/x", "--verdict", "strcit"},
 		{"ns/x", "--output", "yaml"},
+		{"ns/x", "--apply", "--output", "json"},
 	} {
 		var code int
 		root := newRootCmd(&code)
