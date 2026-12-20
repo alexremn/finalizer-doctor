@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	authv1 "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -87,11 +90,27 @@ func resourceDesc(ref model.ResourceRef) string {
 // cliTarget renders ref as the `<resource>[.<group>]/<name> [-n <namespace>]`
 // arguments ParseTarget accepts, so printed commands are copy-paste runnable.
 func cliTarget(ref model.ResourceRef) string {
-	t := resourceDesc(ref) + "/" + ref.Name
+	t := resourceDesc(ref) + "/" + shellArg(ref.Name)
 	if ref.Namespace != "" {
-		t += " -n " + ref.Namespace
+		t += " -n " + shellArg(ref.Namespace)
 	}
 	return t
+}
+
+var plainArg = regexp.MustCompile(`^[A-Za-z0-9._:@%+=,-]+$`)
+
+// shellArg quotes s for a POSIX shell: some kinds (RBAC roles, for one) allow
+// almost any character in a name. A name with a control character is shown
+// escaped instead, which pastes as a harmless wrong name.
+func shellArg(s string) string {
+	if plainArg.MatchString(s) {
+		return s
+	}
+	if strings.ContainsFunc(s, unicode.IsControl) {
+		q := strconv.Quote(s)
+		s = q[1 : len(q)-1]
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // appendAudit appends one tab-separated line per audit record to path.

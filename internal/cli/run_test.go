@@ -156,3 +156,16 @@ func TestCLITargetRoundTripsThroughParseTarget(t *testing.T) {
 		assert.Equal(t, discover.Target{Group: ref.GVR.Group, Resource: ref.GVR.Resource, Namespace: ref.Namespace, Name: ref.Name}, parsed)
 	}
 }
+
+// Some kinds (RBAC roles, for one) allow almost any character in a name. A
+// printed command must never run more than this tool when pasted into a shell.
+func TestPrintedTargetIsSafeToPaste(t *testing.T) {
+	roles := schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "roles"}
+	for name, want := range map[string]string{
+		"a;$(touch pwned)": `roles.rbac.authorization.k8s.io/'a;$(touch pwned)' -n team-a`,
+		"it's":             `roles.rbac.authorization.k8s.io/'it'\''s' -n team-a`,
+		"bell\a\x1b[31m":   `roles.rbac.authorization.k8s.io/'bell\a\x1b[31m' -n team-a`,
+	} {
+		assert.Equal(t, want, cliTarget(model.ResourceRef{GVR: roles, Namespace: "team-a", Name: name}), "%q", name)
+	}
+}

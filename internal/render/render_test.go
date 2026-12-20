@@ -35,3 +35,13 @@ func TestJSONIsValidAndStructured(t *testing.T) {
 	assert.Contains(t, out, `"state": "DEAD"`)
 	assert.True(t, strings.HasPrefix(strings.TrimSpace(out), "{"))
 }
+
+func TestHumanOutputCannotControlTheTerminal(t *testing.T) {
+	v := sampleVerdict()
+	v.Evidence[0].Observed = "red\x1b[31m bell\a\u009b"
+	out := Human([]Target{{Arg: "ns/demo", Verdicts: []model.Verdict{v}}}, time.Now())
+	assert.NotContains(t, out, "\x1b")
+	assert.NotContains(t, out, "\a")
+	assert.NotContains(t, out, "\u009b")
+	assert.Contains(t, out, "red?[31m bell??")
+}

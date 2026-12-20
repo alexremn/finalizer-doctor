@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"k8s.io/apimachinery/pkg/util/duration"
 
@@ -55,7 +56,18 @@ func Human(targets []Target, now time.Time) string {
 			fmt.Fprintf(&b, "to apply: %s\n", cmd)
 		}
 	}
-	return b.String()
+	return Printable(b.String())
+}
+
+// Printable replaces control characters, which could come from the cluster in a
+// name or a status message, so that output cannot steer the terminal.
+func Printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 func writeVerdicts(b *strings.Builder, verdicts []model.Verdict, plan model.Plan) {
