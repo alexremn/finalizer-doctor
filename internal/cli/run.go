@@ -9,6 +9,7 @@ import (
 	"time"
 
 	authv1 "k8s.io/api/authorization/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -119,11 +120,11 @@ type Options struct {
 	All       bool
 	Apply     bool
 	Confirm   string
-	Verdict   string    // only "strict"; the flag is deprecated
-	Output    string    // "human" | "json"
-	AuditFile string    // optional path to append audit records to
+	Verdict   string        // only "strict"; the flag is deprecated
+	Output    string        // "human" | "json"
+	AuditFile string        // optional path to append audit records to
 	MinAge    time.Duration // --all skips objects deleted more recently than this
-	Warn      io.Writer // non-fatal notes (stderr); nil discards them
+	Warn      io.Writer     // non-fatal notes (stderr); nil discards them
 	Now       time.Time
 
 	// Prompt shows the operator what apply will do and returns the name they type.
@@ -136,7 +137,8 @@ type Options struct {
 type targetResult struct {
 	obj      model.StuckObject
 	verdicts []model.Verdict
-	blocked  string // why a webhook would reject the clear; "" if none
+	blocked  string   // why a webhook would reject the clear; "" if none
+	inside   []string // for a namespace: the stuck objects in it, as arguments
 	orphans  []model.ResourceRef
 	plan     model.Plan
 }
@@ -196,6 +198,9 @@ func Run(ctx context.Context, c cluster.Client, o Options) (string, int, error) 
 
 	for i := range results {
 		results[i].planClear(ctx, c, snap)
+		if !o.Apply && results[i].obj.Ref.GVR.Resource == "namespaces" {
+			results[i].inside = stuckInside(ctx, c, results[i].obj.Ref.Name)
+		}
 	}
 	if !o.Apply {
 		return renderDryRun(o, results, now), 2, nil
@@ -241,8 +246,9 @@ func diagnose(ctx context.Context, c cluster.Client, refs []model.ResourceRef, n
 				continue
 			}
 			owner := mapping.Map(fin, snap)
-			ev := probe.For(owner, snap)
-			tr.verdicts = append(tr.verdicts, verdict.Strict{}.Verdict(owner, ev))
+			v := verdict.Strict{}.Verdict(owner, probe.For(owner, snap))
+			v.Advice = mapping.Advice(fin)
+			tr.verdicts = append(tr.verdicts, v)
 		}
 		out = append(out, tr)
 	}
@@ -256,6 +262,22 @@ func orphanScanNamespace(obj model.StuckObject) string {
 		return obj.Ref.Name
 	}
 	return obj.Ref.Namespace
+}
+
+// stuckInside lists the stuck objects in the namespace, as arguments for this
+// tool: a namespace cannot finish deleting before they do.
+func stuckInside(ctx context.Context, c cluster.Client, ns string) []string {
+	objs, err := discover.NamespaceObjects(ctx, c, ns)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, o := range objs {
+		if o.DeletionTimestamp != nil && len(o.MetadataFinalizers) > 0 {
+			out = append(out, cliTarget(o.Ref))
+		}
+	}
+	return out
 }
 
 func detectOrphans(ctx context.Context, c cluster.Client, obj model.StuckObject) []model.ResourceRef {
@@ -291,7 +313,7 @@ func renderDryRun(o Options, results []targetResult, now time.Time) string {
 	for _, r := range results {
 		t := render.Target{
 			Arg: cliTarget(r.obj.Ref), DeletedAt: r.obj.DeletionTimestamp, State: combinedState(r.verdicts),
-			Verdicts: r.verdicts, Plan: r.plan, Blocked: r.blocked,
+			Verdicts: r.verdicts, Plan: r.plan, Blocked: r.blocked, StuckInside: r.inside,
 		}
 		if t.State == model.StateDead && r.blocked == "" {
 			t.Confirm = apply.Digest(r.obj.Ref, r.verdicts, r.obj.ResourceVersion, r.orphans)
@@ -375,12 +397,29 @@ func runApply(ctx context.Context, c cluster.Client, o Options, results []target
 			fmt.Fprintf(&out, "aborted after %d action(s): %v\n", res.Completed, err)
 			return out.String(), 3, nil
 		}
+		out.WriteString(result(ctx, c, r.obj.Ref))
 	}
 	return out.String(), 0, nil
 }
 
 // resolveTargets returns the targets, and with --all the resources that could
 // not be listed.
+// result says whether the object went away after apply.
+func result(ctx context.Context, c cluster.Client, ref model.ResourceRef) string {
+	cur, err := c.Get(ctx, ref.GVR, ref.Namespace, ref.Name)
+	switch {
+	case apierrors.IsNotFound(err):
+		return fmt.Sprintf("result: %s is gone\n", cliTarget(ref))
+	case err != nil:
+		return fmt.Sprintf("result: could not read %s again: %v\n", cliTarget(ref), err)
+	}
+	spec, _, _ := unstructured.NestedStringSlice(cur.Object, "spec", "finalizers")
+	if held := append(cur.GetFinalizers(), spec...); len(held) > 0 {
+		return fmt.Sprintf("result: %s is still deleting, held by %s\n", cliTarget(ref), strings.Join(held, ", "))
+	}
+	return fmt.Sprintf("result: %s has no finalizers left; it should be gone shortly\n", cliTarget(ref))
+}
+
 func resolveTargets(ctx context.Context, c cluster.Client, o Options, now time.Time) ([]model.ResourceRef, []string, error) {
 	if o.All {
 		s, err := discover.Scan(ctx, c, now.Add(-o.MinAge))

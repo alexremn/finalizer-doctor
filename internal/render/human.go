@@ -20,6 +20,8 @@ type Target struct {
 	Plan      model.Plan
 	Blocked   string // why a webhook would reject the clear; "" if none
 	Confirm   string // the --confirm digest; "" unless it can be applied
+	// StuckInside lists, for a namespace, the stuck objects in it as arguments.
+	StuckInside []string
 }
 
 // ApplyCommand is the command that applies the plan, or "" when there is none.
@@ -43,6 +45,9 @@ func Human(targets []Target, now time.Time) string {
 		}
 		b.WriteString("\n")
 		writeVerdicts(&b, t.Verdicts, t.Plan)
+		for _, in := range t.StuckInside {
+			fmt.Fprintf(&b, "  stuck inside:     %s\n", in)
+		}
 		if t.Blocked != "" {
 			fmt.Fprintf(&b, "blocked: %s — remove/fix the webhook, then re-run\n", t.Blocked)
 		}

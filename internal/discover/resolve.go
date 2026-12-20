@@ -139,14 +139,20 @@ func NamespaceObjects(ctx context.Context, c cluster.Client, namespace string) (
 	return out, nil
 }
 
-// OrphanCandidate reduces o to what orphan detection needs.
+// OrphanCandidate reduces o to what orphan detection and the namespace drill-down need.
 func OrphanCandidate(gvr schema.GroupVersionResource, o *unstructured.Unstructured) model.StuckObject {
-	return model.StuckObject{
-		Ref:        model.ResourceRef{GVR: gvr, Namespace: o.GetNamespace(), Name: o.GetName()},
-		Kind:       o.GetKind(),
-		APIVersion: o.GetAPIVersion(),
-		OwnerRefs:  ownerRefsOf(o),
+	so := model.StuckObject{
+		Ref:                model.ResourceRef{GVR: gvr, Namespace: o.GetNamespace(), Name: o.GetName()},
+		Kind:               o.GetKind(),
+		APIVersion:         o.GetAPIVersion(),
+		OwnerRefs:          ownerRefsOf(o),
+		MetadataFinalizers: o.GetFinalizers(),
 	}
+	if dt := o.GetDeletionTimestamp(); dt != nil {
+		t := dt.Time
+		so.DeletionTimestamp = &t
+	}
+	return so
 }
 
 func ownerRefsOf(o *unstructured.Unstructured) []model.OwnerRef {
