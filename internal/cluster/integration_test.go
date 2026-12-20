@@ -53,16 +53,31 @@ func TestIntegrationPatchFinalizersSurgical(t *testing.T) {
 	// (no GC controller in envtest, just like a stuck object in the wild).
 	require.NoError(t, dyn.Resource(cmGVR).Namespace("default").Delete(ctx, "stuck", metav1.DeleteOptions{}))
 
+	live := cm.DeepCopy()
+	live.SetName("live")
+	live.SetFinalizers(nil)
+	_, err = dyn.Resource(cmGVR).Namespace("default").Create(ctx, live, metav1.CreateOptions{})
+	require.NoError(t, err)
+	before, err := c.Get(ctx, cmGVR, "default", "live")
+	require.NoError(t, err)
+	require.NoError(t, c.Delete(ctx, cmGVR, "default", "live", before.GetResourceVersion(), true))
+	_, err = c.Get(ctx, cmGVR, "default", "live")
+	require.NoError(t, err, "a dry-run delete removes nothing")
+
 	// Surgical removal of a/x must leave b/y intact (real merge-patch semantics).
 	cur, err := c.Get(ctx, cmGVR, "default", "stuck")
 	require.NoError(t, err)
-	require.NoError(t, c.PatchFinalizers(ctx, cmGVR, "default", "stuck", []string{"b/y"}, cur.GetResourceVersion()))
+	require.NoError(t, c.PatchFinalizers(ctx, cmGVR, "default", "stuck", nil, cur.GetResourceVersion(), true))
+	same, err := c.Get(ctx, cmGVR, "default", "stuck")
+	require.NoError(t, err, "a dry run stores nothing")
+	assert.Equal(t, cur, same)
+	require.NoError(t, c.PatchFinalizers(ctx, cmGVR, "default", "stuck", []string{"b/y"}, cur.GetResourceVersion(), false))
 	cur, err = c.Get(ctx, cmGVR, "default", "stuck")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"b/y"}, cur.GetFinalizers())
 
 	// Removing the last finalizer lets the apiserver complete deletion.
-	require.NoError(t, c.PatchFinalizers(ctx, cmGVR, "default", "stuck", []string{}, cur.GetResourceVersion()))
+	require.NoError(t, c.PatchFinalizers(ctx, cmGVR, "default", "stuck", []string{}, cur.GetResourceVersion(), false))
 	_, err = c.Get(ctx, cmGVR, "default", "stuck")
 	assert.True(t, apierrors.IsNotFound(err))
 }
@@ -91,7 +106,11 @@ func TestIntegrationFinalizeNamespace(t *testing.T) {
 	require.NoError(t, err)
 
 	// /finalize with empty spec.finalizers lets the apiserver finish deletion.
-	require.NoError(t, c.FinalizeNamespace(ctx, "stuck-ns", nil, got.ResourceVersion))
+	require.NoError(t, c.FinalizeNamespace(ctx, "stuck-ns", nil, got.ResourceVersion, true))
+	same, err := cs.CoreV1().Namespaces().Get(ctx, "stuck-ns", metav1.GetOptions{})
+	require.NoError(t, err, "a dry run stores nothing")
+	assert.Equal(t, got.Spec, same.Spec)
+	require.NoError(t, c.FinalizeNamespace(ctx, "stuck-ns", nil, got.ResourceVersion, false))
 	_, err = cs.CoreV1().Namespaces().Get(ctx, "stuck-ns", metav1.GetOptions{})
 	assert.True(t, apierrors.IsNotFound(err))
 }

@@ -23,7 +23,7 @@ func crdObj(group string) unstructured.Unstructured {
 }
 
 func bothReadable() map[model.Source]model.ReadStatus {
-	return map[model.Source]model.ReadStatus{model.SourceAPIServices: model.ReadOK, model.SourceCRDs: model.ReadOK}
+	return map[model.Source]model.ReadStatus{model.SourceAPIServices: model.ReadOK, model.SourceCRDs: model.ReadOK, model.SourceServices: model.ReadOK}
 }
 
 func nsObj(conds ...model.Condition) model.StuckObject {

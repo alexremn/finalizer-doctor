@@ -16,6 +16,7 @@ func JSON(verdicts []model.Verdict, plan model.Plan) string {
 		SafeToClear bool             `json:"safeToClear"`
 		Score       *int             `json:"score,omitempty"`
 		Evidence    []model.Evidence `json:"evidence"`
+		Advice      string           `json:"advice,omitempty"`
 	}
 	doc := struct {
 		Verdicts []outVerdict `json:"verdicts"`
@@ -24,7 +25,7 @@ func JSON(verdicts []model.Verdict, plan model.Plan) string {
 	for _, v := range verdicts {
 		doc.Verdicts = append(doc.Verdicts, outVerdict{
 			Finalizer: v.Finalizer, Owner: v.Owner.MatchReason, Kind: v.Owner.Kind,
-			State: string(v.State), SafeToClear: v.SafeToClear, Score: v.Score, Evidence: v.Evidence,
+			State: string(v.State), SafeToClear: v.SafeToClear, Score: v.Score, Evidence: v.Evidence, Advice: v.Advice,
 		})
 	}
 	out, _ := json.MarshalIndent(doc, "", "  ")

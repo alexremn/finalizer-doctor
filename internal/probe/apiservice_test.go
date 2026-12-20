@@ -28,7 +28,7 @@ func apiservice(name, group string, hasService bool, available string) unstructu
 func TestAPIServiceUnavailableAggregatedIsDeadHard(t *testing.T) {
 	snap := model.Snapshot{
 		RawAPIServices: []unstructured.Unstructured{apiservice("v1beta1.metrics.example.com", "metrics.example.com", true, "False")},
-		SourceStatus:   map[model.Source]model.ReadStatus{model.SourceAPIServices: model.ReadOK},
+		SourceStatus:   map[model.Source]model.ReadStatus{model.SourceAPIServices: model.ReadOK, model.SourceServices: model.ReadOK},
 	}
 	owner := model.OwnerCandidate{Finalizer: "x", Kind: "APIService", Group: "metrics.example.com"}
 	ev := probeAPIService(owner, snap)
@@ -41,7 +41,7 @@ func TestAPIServiceUnavailableLocalIsNotDead(t *testing.T) {
 	// Local APIService (no spec.service): never inferred dead from these reasons.
 	snap := model.Snapshot{
 		RawAPIServices: []unstructured.Unstructured{apiservice("v1.apps", "apps", false, "False")},
-		SourceStatus:   map[model.Source]model.ReadStatus{model.SourceAPIServices: model.ReadOK},
+		SourceStatus:   map[model.Source]model.ReadStatus{model.SourceAPIServices: model.ReadOK, model.SourceServices: model.ReadOK},
 	}
 	owner := model.OwnerCandidate{Finalizer: "x", Kind: "APIService", Group: "apps"}
 	ev := probeAPIService(owner, snap)

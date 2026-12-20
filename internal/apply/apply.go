@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
 	"github.com/alexremn/finalizer-doctor/internal/cluster"
 	"github.com/alexremn/finalizer-doctor/internal/model"
 )
@@ -37,16 +39,16 @@ type Result struct {
 // (safety-model.md §4, §6, §11). Stops on first error.
 func Execute(ctx context.Context, c cluster.Client, plan model.Plan, reverify ReverifyFunc) (Result, error) {
 	var res Result
+	if err := rehearse(ctx, c, plan, reverify); err != nil {
+		return res, fmt.Errorf("nothing was changed: %w", err)
+	}
 	for _, a := range plan.Actions {
-		rr, err := reverify(a.Target)
+		rr, err := attempt(ctx, c, a, reverify, false)
+		if alreadyGone(a, err) {
+			continue
+		}
 		if err != nil {
-			return res, fmt.Errorf("re-verify %s: %w", a.Target, err)
-		}
-		if rr.State != model.StateDead {
-			return res, ErrReverifyChanged
-		}
-		if err := perform(ctx, c, a, rr); err != nil {
-			return res, fmt.Errorf("action %s on %s: %w", a.Kind, a.Target, err)
+			return res, err
 		}
 		res.Completed++
 		res.Audit = append(res.Audit, fmt.Sprintf("%s %s finalizer=%s rv=%s", a.Kind, a.Target, a.Finalizer, rr.ResourceVersion))
@@ -54,16 +56,50 @@ func Execute(ctx context.Context, c cluster.Client, plan model.Plan, reverify Re
 	return res, nil
 }
 
-func perform(ctx context.Context, c cluster.Client, a model.Action, rr ReverifyResult) error {
+// rehearse asks the API server to accept every action (dryRun=All) before a
+// multi-step plan starts, so that a webhook, policy or missing permission cannot
+// stop it halfway.
+func rehearse(ctx context.Context, c cluster.Client, plan model.Plan, reverify ReverifyFunc) error {
+	if len(plan.Actions) < 2 {
+		return nil
+	}
+	for _, a := range plan.Actions {
+		if _, err := attempt(ctx, c, a, reverify, true); err != nil && !alreadyGone(a, err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// alreadyGone reports that somebody else finished deleting the orphan.
+func alreadyGone(a model.Action, err error) bool {
+	return a.Kind == model.ActionCleanOrphan && apierrors.IsNotFound(err)
+}
+
+func attempt(ctx context.Context, c cluster.Client, a model.Action, reverify ReverifyFunc, dryRun bool) (ReverifyResult, error) {
+	rr, err := reverify(a.Target)
+	if err != nil {
+		return rr, fmt.Errorf("re-verify %s: %w", a.Target, err)
+	}
+	if rr.State != model.StateDead {
+		return rr, ErrReverifyChanged
+	}
+	if err := perform(ctx, c, a, rr, dryRun); err != nil {
+		return rr, fmt.Errorf("action %s on %s: %w", a.Kind, a.Target, err)
+	}
+	return rr, nil
+}
+
+func perform(ctx context.Context, c cluster.Client, a model.Action, rr ReverifyResult, dryRun bool) error {
 	switch a.Kind {
 	case model.ActionCleanOrphan:
-		return c.Delete(ctx, a.Target.GVR, a.Target.Namespace, a.Target.Name, rr.ResourceVersion)
+		return c.Delete(ctx, a.Target.GVR, a.Target.Namespace, a.Target.Name, rr.ResourceVersion, dryRun)
 	case model.ActionFinalizeNamespace:
 		// Remove only the named spec finalizer, preserving any others.
-		return c.FinalizeNamespace(ctx, a.Target.Name, removeFinalizer(rr.SpecFinalizers, a.Finalizer), rr.ResourceVersion)
+		return c.FinalizeNamespace(ctx, a.Target.Name, removeFinalizer(rr.SpecFinalizers, a.Finalizer), rr.ResourceVersion, dryRun)
 	case model.ActionClearFinalizer:
 		// Remove only the named metadata finalizer, preserving any others.
-		return c.PatchFinalizers(ctx, a.Target.GVR, a.Target.Namespace, a.Target.Name, removeFinalizer(rr.MetadataFinalizers, a.Finalizer), rr.ResourceVersion)
+		return c.PatchFinalizers(ctx, a.Target.GVR, a.Target.Namespace, a.Target.Name, removeFinalizer(rr.MetadataFinalizers, a.Finalizer), rr.ResourceVersion, dryRun)
 	default:
 		return fmt.Errorf("unknown action kind %q", a.Kind)
 	}

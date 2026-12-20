@@ -37,11 +37,10 @@ type Fake struct {
 	CRDObjs         []unstructured.Unstructured
 	ValidatingObjs  []unstructured.Unstructured
 	MutatingObjs    []unstructured.Unstructured
-	DeploymentObjs  []unstructured.Unstructured
 	StatefulSetObjs []unstructured.Unstructured
 	DaemonSetObjs   []unstructured.Unstructured
-	PodObjs         []unstructured.Unstructured
 	EndpointObjs    []unstructured.Unstructured
+	ServiceObjs     []unstructured.Unstructured
 	Allowed         map[string]bool  // key: AllowKey(verb, resource, subresource)
 	Errs            map[string]error // inject errors by method name
 	Mutations       []string         // ordered record of mutating calls
@@ -100,12 +99,6 @@ func (f *Fake) MutatingWebhooks(_ context.Context) ([]unstructured.Unstructured,
 	}
 	return f.MutatingObjs, nil
 }
-func (f *Fake) Deployments(_ context.Context, _ string) ([]unstructured.Unstructured, error) {
-	if e := f.err("Deployments"); e != nil {
-		return nil, e
-	}
-	return f.DeploymentObjs, nil
-}
 func (f *Fake) StatefulSets(_ context.Context, _ string) ([]unstructured.Unstructured, error) {
 	if e := f.err("StatefulSets"); e != nil {
 		return nil, e
@@ -118,17 +111,17 @@ func (f *Fake) DaemonSets(_ context.Context, _ string) ([]unstructured.Unstructu
 	}
 	return f.DaemonSetObjs, nil
 }
-func (f *Fake) Pods(_ context.Context, _ string) ([]unstructured.Unstructured, error) {
-	if e := f.err("Pods"); e != nil {
-		return nil, e
-	}
-	return f.PodObjs, nil
-}
 func (f *Fake) EndpointSlices(_ context.Context, _, _ string) ([]unstructured.Unstructured, error) {
 	if e := f.err("EndpointSlices"); e != nil {
 		return nil, e
 	}
 	return f.EndpointObjs, nil
+}
+func (f *Fake) Services(_ context.Context) ([]unstructured.Unstructured, error) {
+	if e := f.err("Services"); e != nil {
+		return nil, e
+	}
+	return f.ServiceObjs, nil
 }
 func (f *Fake) Can(_ context.Context, a authv1.ResourceAttributes) (bool, error) {
 	if e := f.err("Can"); e != nil {
@@ -139,22 +132,22 @@ func (f *Fake) Can(_ context.Context, a authv1.ResourceAttributes) (bool, error)
 	}
 	return f.Allowed[AllowKey(a.Verb, a.Resource, a.Subresource)], nil
 }
-func (f *Fake) PatchFinalizers(_ context.Context, gvr schema.GroupVersionResource, ns, name string, _ []string, rv string) error {
-	if e := f.err("PatchFinalizers"); e != nil {
+func (f *Fake) PatchFinalizers(_ context.Context, gvr schema.GroupVersionResource, ns, name string, _ []string, rv string, dryRun bool) error {
+	if e := f.err("PatchFinalizers"); e != nil || dryRun {
 		return e
 	}
 	f.Mutations = append(f.Mutations, fmt.Sprintf("PatchFinalizers %s/%s/%s rv=%s", gvr.Resource, ns, name, rv))
 	return nil
 }
-func (f *Fake) FinalizeNamespace(_ context.Context, name string, _ []string, rv string) error {
-	if e := f.err("FinalizeNamespace"); e != nil {
+func (f *Fake) FinalizeNamespace(_ context.Context, name string, _ []string, rv string, dryRun bool) error {
+	if e := f.err("FinalizeNamespace"); e != nil || dryRun {
 		return e
 	}
 	f.Mutations = append(f.Mutations, fmt.Sprintf("FinalizeNamespace %s rv=%s", name, rv))
 	return nil
 }
-func (f *Fake) Delete(_ context.Context, gvr schema.GroupVersionResource, ns, name, rv string) error {
-	if e := f.err("Delete"); e != nil {
+func (f *Fake) Delete(_ context.Context, gvr schema.GroupVersionResource, ns, name, rv string, dryRun bool) error {
+	if e := f.err("Delete"); e != nil || dryRun {
 		return e
 	}
 	f.Mutations = append(f.Mutations, fmt.Sprintf("Delete %s/%s/%s rv=%s", gvr.Resource, ns, name, rv))

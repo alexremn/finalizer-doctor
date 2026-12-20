@@ -64,12 +64,7 @@ func Build(ctx context.Context, c cluster.Client, refs []model.ResourceRef, now 
 	s.RawCRDs = readSource(ctx, &s, model.SourceCRDs, c.CRDs)
 	s.RawValidating = readSource(ctx, &s, model.SourceWebhooks, c.ValidatingWebhooks)
 	s.RawMutating = readSourceSilent(ctx, c.MutatingWebhooks) // webhook status already tracked above
-	s.RawDeployments = readSource(ctx, &s, model.SourceWorkloads, func(ctx context.Context) ([]unstructured.Unstructured, error) {
-		return c.Deployments(ctx, "")
-	})
-	s.RawPods = readSource(ctx, &s, model.SourcePods, func(ctx context.Context) ([]unstructured.Unstructured, error) {
-		return c.Pods(ctx, "")
-	})
+	s.RawServices = readSource(ctx, &s, model.SourceServices, c.Services)
 	s.RawEndpointSlices = readSource(ctx, &s, model.SourceEndpointSlices, func(ctx context.Context) ([]unstructured.Unstructured, error) {
 		return c.EndpointSlices(ctx, "", "")
 	})
@@ -94,6 +89,7 @@ func readSourceSilent(ctx context.Context, fn func(context.Context) ([]unstructu
 func toStuckObject(ref model.ResourceRef, o *unstructured.Unstructured) model.StuckObject {
 	so := model.StuckObject{
 		Ref:                ref,
+		UID:                string(o.GetUID()),
 		Kind:               o.GetKind(),
 		APIVersion:         o.GetAPIVersion(),
 		MetadataFinalizers: o.GetFinalizers(),
@@ -118,7 +114,7 @@ func ownerRefsOf(o *unstructured.Unstructured) []model.OwnerRef {
 	}
 	out := make([]model.OwnerRef, 0, len(refs))
 	for _, r := range refs {
-		out = append(out, model.OwnerRef{APIVersion: r.APIVersion, Kind: r.Kind, Name: r.Name})
+		out = append(out, model.OwnerRef{APIVersion: r.APIVersion, Kind: r.Kind, Name: r.Name, UID: string(r.UID)})
 	}
 	return out
 }

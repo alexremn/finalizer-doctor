@@ -27,7 +27,7 @@ func TestStrictUnreadableLivenessSourceVetoesDead(t *testing.T) {
 	// Hard dead signal present, but a liveness-relevant source is unreadable.
 	ev := []model.Evidence{
 		{Class: model.ClassDeadHard, Source: model.SourceAPIServices},
-		{Class: model.ClassUnreadable, Source: model.SourceWorkloads},
+		{Class: model.ClassUnreadable, Source: model.SourceServices},
 	}
 	v := Strict{}.Verdict(owner(), ev)
 	assert.Equal(t, model.StateUnknown, v.State, "unreadable liveness source must veto DEAD")
@@ -46,14 +46,14 @@ func TestStrictUnreadableNonLivenessSourceDoesNotVeto(t *testing.T) {
 func TestStrictLiveDowngradesToSlow(t *testing.T) {
 	ev := []model.Evidence{
 		{Class: model.ClassDeadHard, Source: model.SourceAPIServices},
-		{Class: model.ClassLive, Source: model.SourceWorkloads},
+		{Class: model.ClassLive, Source: model.SourceServices},
 	}
 	v := Strict{}.Verdict(owner(), ev)
 	assert.Equal(t, model.StateSlow, v.State)
 }
 
 func TestStrictSoftOnlyIsUnknown(t *testing.T) {
-	ev := []model.Evidence{{Class: model.ClassDeadSoft, Source: model.SourcePods}}
+	ev := []model.Evidence{{Class: model.ClassDeadSoft, Source: model.SourceServices}}
 	v := Strict{}.Verdict(owner(), ev)
 	assert.Equal(t, model.StateUnknown, v.State, "time/soft alone never DEAD")
 }

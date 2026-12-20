@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -172,4 +173,84 @@ func TestUnattributableFinalizerIsNeverCleared(t *testing.T) {
 	out, errOut, code = fd(t, "configmaps/does-not-exist", "-n", ns)
 	assert.Equal(t, 1, code, out)
 	assert.Contains(t, errOut, "not found")
+}
+
+// The API server's Service exists but has no pods, as during an outage or with the
+// deployment scaled to zero: it may come back with its data, so nothing is DEAD.
+func TestNamespaceIsNotClearedWhileTheAPIServerMayComeBack(t *testing.T) {
+	const ns, svc, api = "e2e-outage", "e2e-asleep", "v1.asleep.finalizer-doctor.test"
+	kubectl(t, "", "-n", "kube-system", "create", "service", "clusterip", svc, "--tcp=443:443")
+	kubectlCleanup(t, "-n", "kube-system", "delete", "service", svc)
+	kubectl(t, `{"apiVersion":"apiregistration.k8s.io/v1","kind":"APIService","metadata":{"name":"`+api+`"},"spec":{"group":"asleep.finalizer-doctor.test","version":"v1","groupPriorityMinimum":100,"versionPriority":100,"insecureSkipTLSVerify":true,"service":{"name":"`+svc+`","namespace":"kube-system"}}}`, "apply", "-f", "-")
+	kubectlCleanup(t, "delete", "apiservice", api, "--ignore-not-found")
+	kubectl(t, "", "wait", "--for=condition=Available=False", "apiservice/"+api, "--timeout=90s")
+	kubectl(t, "", "create", "namespace", ns)
+	kubectl(t, "", "delete", "namespace", ns, "--wait=false")
+	kubectl(t, "", "wait", "--for=condition=NamespaceDeletionDiscoveryFailure", "ns/"+ns, "--timeout=120s")
+
+	out, errOut, code := fd(t, "ns/"+ns)
+	assert.Equal(t, 2, code, out+errOut)
+	assert.Contains(t, out, "verdict:          SLOW")
+	assert.NotContains(t, out, "to apply")
+	_, _, code = fd(t, "ns/"+ns, "--apply", "--confirm=000000000000")
+	assert.Equal(t, 3, code)
+
+	// The advice works: without the APIService the namespace finishes by itself.
+	require.Contains(t, out, "kubectl delete apiservice "+api)
+	kubectl(t, "", "delete", "apiservice", api)
+	kubectl(t, "", "wait", "--for=delete", "namespace/"+ns, "--timeout=150s")
+}
+
+// uid returns the UID of a ConfigMap in ns.
+func uid(t *testing.T, ns, name string) string {
+	return kubectl(t, "", "-n", ns, "get", "configmap", name, "-o", "jsonpath={.metadata.uid}")
+}
+
+func TestApplyDeletesOnlyWhatTheDryRunShowedAndNeverHalfway(t *testing.T) {
+	const ns, policy = "e2e-family", "e2e-deny-configmap-updates"
+	kubectl(t, deadAPIServiceYAML, "apply", "-f", "-")
+	kubectlCleanup(t, "delete", "apiservice", deadAPIService, "--ignore-not-found")
+	kubectl(t, "", "wait", "--for=condition=Available=False", "apiservice/"+deadAPIService, "--timeout=90s")
+	kubectl(t, "", "create", "namespace", ns)
+	kubectlCleanup(t, "delete", "namespace", ns, "--wait=false")
+	kubectl(t, "", "-n", ns, "create", "configmap", "keeper")
+	kubectl(t, `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"parent","finalizers":["e2e.finalizer-doctor.test/hold"]}}`, "-n", ns, "apply", "-f", "-")
+	ref := func(name string) string {
+		return `{"apiVersion":"v1","kind":"ConfigMap","name":"` + name + `","uid":"` + uid(t, ns, name) + `"}`
+	}
+	for name, owners := range map[string]string{"child": ref("parent"), "shared": ref("parent") + "," + ref("keeper")} {
+		kubectl(t, `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"`+name+`","ownerReferences":[`+owners+`]}}`, "-n", ns, "apply", "-f", "-")
+	}
+	kubectl(t, "", "-n", ns, "delete", "configmap", "parent", "--wait=false")
+
+	out, errOut, code := fd(t, "configmap/parent", "-n", ns)
+	require.Equal(t, 2, code, out+errOut)
+	assert.Contains(t, out, "CleanOrphan "+ns+"/configmaps/child")
+	assert.NotContains(t, out, "configmaps/shared")
+	hint := regexp.MustCompile(`--confirm=([0-9a-f]{12})\n`).FindStringSubmatch(out)
+	require.NotNil(t, hint, out)
+	apply := []string{"configmap/parent", "-n", ns, "--apply", "--confirm=" + hint[1]}
+
+	// An admission policy that the plugin cannot evaluate rejects the clear.
+	kubectl(t, `{"apiVersion":"v1","kind":"List","items":[
+	{"apiVersion":"admissionregistration.k8s.io/v1","kind":"ValidatingAdmissionPolicy","metadata":{"name":"`+policy+`"},"spec":{"failurePolicy":"Fail","matchConstraints":{"resourceRules":[{"apiGroups":[""],"apiVersions":["v1"],"operations":["UPDATE"],"resources":["configmaps"]}]},"validations":[{"expression":"false"}]}},
+	{"apiVersion":"admissionregistration.k8s.io/v1","kind":"ValidatingAdmissionPolicyBinding","metadata":{"name":"`+policy+`"},"spec":{"policyName":"`+policy+`","validationActions":["Deny"],"matchResources":{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"`+ns+`"}}}}}]}`, "apply", "-f", "-")
+	kubectlCleanup(t, "delete", "validatingadmissionpolicybinding,validatingadmissionpolicy", policy, "--ignore-not-found")
+	updatesAllowed := func() bool {
+		return exec.Command("kubectl", "-n", ns, "annotate", "configmap", "keeper", "probe=1", "--overwrite", "--dry-run=server").Run() == nil
+	}
+	require.Eventually(t, func() bool { return !updatesAllowed() }, time.Minute, 200*time.Millisecond)
+	out, errOut, code = fd(t, apply...)
+	assert.Equal(t, 3, code, out+errOut)
+	assert.Contains(t, out, "nothing was changed")
+	uid(t, ns, "child") // still there
+
+	kubectl(t, "", "delete", "validatingadmissionpolicybinding,validatingadmissionpolicy", policy)
+	require.Eventually(t, updatesAllowed, time.Minute, 200*time.Millisecond)
+	out, errOut, code = fd(t, apply...)
+	require.Equal(t, 0, code, out+errOut)
+	left := kubectl(t, "", "-n", ns, "get", "configmaps", "-o", "name")
+	assert.NotContains(t, left, "configmap/child")
+	assert.NotContains(t, left, "configmap/parent")
+	assert.Contains(t, left, "configmap/shared")
 }

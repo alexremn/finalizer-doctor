@@ -2,7 +2,10 @@
 // Snapshot. It is pure: Snapshot in, []model.Evidence out.
 package probe
 
-import "github.com/alexremn/finalizer-doctor/internal/model"
+import (
+	"github.com/alexremn/finalizer-doctor/internal/mapping"
+	"github.com/alexremn/finalizer-doctor/internal/model"
+)
 
 // For returns all evidence for one finalizer's owner. The owner carries the
 // resolved API group (owner.Group) the probes match against.
@@ -21,9 +24,21 @@ func For(owner model.OwnerCandidate, snap model.Snapshot) []model.Evidence {
 			Class:    model.ClassLive,
 		}}
 	}
+	if domain := mapping.DomainOf(owner.Finalizer); owner.Group != "" && domain != owner.Group {
+		// "team.example.com/x" may belong to example.com or to somebody else.
+		return []model.Evidence{{
+			Signal:   "owner match",
+			Source:   model.SourceTargets,
+			Observed: domain + " only resembles group " + owner.Group + "; not proof that it owns the finalizer",
+			Class:    model.ClassNeutral,
+		}}
+	}
 	// No CRD-presence probe: mapping attributes a finalizer to a CRD only when
 	// that CRD exists in the same snapshot, so "CRD absent" can never be observed
 	// for it. A CRD-owned finalizer gets no evidence here, so it verdicts UNKNOWN.
+	if owner.Kind == "CRD" {
+		return nil
+	}
 	if e := probeAPIService(owner, snap); e != nil {
 		return []model.Evidence{*e}
 	}

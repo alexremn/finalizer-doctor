@@ -32,7 +32,7 @@ func TestBuildMarksUnreadableSource(t *testing.T) {
 		Gets: map[string]*unstructured.Unstructured{
 			clustertest.GetKey(gvr, ref.Namespace, ref.Name): &tgt,
 		},
-		Errs: map[string]error{"Deployments": assert.AnError},
+		Errs: map[string]error{"Services": assert.AnError},
 	}
 
 	snap, err := Build(context.Background(), f, []model.ResourceRef{ref}, time.Unix(100, 0))
@@ -40,6 +40,6 @@ func TestBuildMarksUnreadableSource(t *testing.T) {
 	require.Len(t, snap.Targets, 1)
 	assert.Equal(t, []string{"kubernetes"}, snap.Targets[0].SpecFinalizers)
 	assert.Equal(t, "7", snap.Targets[0].ResourceVersion)
-	assert.False(t, snap.Readable(model.SourceWorkloads), "errored source must be Unreadable")
+	assert.False(t, snap.Readable(model.SourceServices), "errored source must be Unreadable")
 	assert.True(t, snap.Readable(model.SourceAPIServices))
 }
