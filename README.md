@@ -114,14 +114,20 @@ The guardrails between a verdict and a mutation:
 - **Dry-run by default** — nothing changes without `--apply`.
 - **Evidence-based verdict** — a finalizer is only `DEAD` ("safe to clear") on hard
   proof the owner is gone; a live signal, an unreadable liveness source, or time
-  alone never yields `DEAD`.
-- **Proof-bound confirmation** — `--apply` (non-interactive) requires a `--confirm`
-  digest that the dry-run prints, binding the token to the exact target, finalizer
-  set, verdict, and `resourceVersion`.
+  alone never yields `DEAD`. Hard proof is an aggregated APIService whose backing
+  Service no longer exists. One that is only down (scaled to zero, starting,
+  failing its health check) is `SLOW`: it may come back with its data.
+- **Proof-bound confirmation** — `--apply` requires the `--confirm` digest that the
+  dry-run prints. It binds the token to the exact target, finalizer set, verdict,
+  `resourceVersion` and objects to delete. In a terminal you can leave `--confirm`
+  out: the plan is shown and you type the resource name.
 - **Per-action re-verify** — the verdict is re-checked immediately before every
   irreversible action; a recovered controller aborts the run.
-- **Ordered remediation** — clean true orphans first, refuse if a `failurePolicy=Fail`
-  webhook with dead backing would reject the patch, then clear the finalizer last.
+- **Ordered remediation** — refuse if a `failurePolicy=Fail` webhook with dead
+  backing would reject the patch, clean true orphans first (objects owned by the
+  target and by nothing else, all listed in the dry-run), then clear the finalizer.
+- **All or nothing** — before a plan with several steps starts, the API server must
+  accept every finalizer clear in a server-side dry run.
 - **Targeted patch** — removes only the dead finalizer; namespaces use the
   `/finalize` subresource with a `resourceVersion` precondition; the namespace
   `spec` and `metadata` finalizers are gated jointly.
